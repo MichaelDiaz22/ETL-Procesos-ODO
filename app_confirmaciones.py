@@ -6,6 +6,8 @@ import zipfile
 import xlsxwriter
 import unicodedata
 import difflib
+import os
+import re
 from datetime import datetime
 import datetime as dt
 import numpy as np
@@ -50,9 +52,18 @@ with st.sidebar:
         - **Filtro:** solo filas con `Estado cita = Asignada`.
         - **Fecha y hora:** se derivan de `F. Inicial cita` (mismos formatos de salida de siempre).
         - **Sede:** se obtiene de `Centro Atención` por **mayor coincidencia** con la lista de sedes (el dato no trae la ciudad al final).
-        - **Empresa:** campo `Empresa`.
+        - **Empresa:** ver la regla de Empresa más abajo (aplica a ambas estructuras).
         - **Unidad Funcional:** campo `Unidad Funcional`.
         - Otros equivalentes: `Identificación`, `Nombre Paciente`, `Profesional` (Especialista), `Especialidad`, `Nom. Actividad` (Actividad Médica), `Teléfono móvil`, `Teléfono fijo`, `CUPS`, `Descripción relacionada`.
+        """)
+
+    with st.expander("🏢 Cómo se define la Empresa", expanded=False):
+        st.markdown("""
+        Aplica para **cualquier estructura**:
+
+        1. Si el archivo trae la columna `Empresa` con datos, se usa ese valor fila por fila.
+        2. Si la columna **no existe**, está **vacía**, o solo algunas filas están vacías, esas filas toman la empresa del **nombre del archivo cargado** (sin extensión; `_` y `-` se convierten en espacios y se ignora un sufijo como `(1)`).
+        3. Cuando se usa el nombre del archivo, la app muestra un campo de texto donde puedes **corregir** el nombre de la empresa antes de generar los archivos.
         """)
 
     with st.expander("⚙️ Reglas parametrizadas en el código", expanded=False):
@@ -210,7 +221,6 @@ def convertir_estructura_nueva(df_raw):
     df_n['Nombre completo'] = nombre
 
     # Empresa, unidad funcional, modalidad, profesional, especialidad, actividad
-    df_n['EMPRESA'] = g2('EMPRESA')
     df_n['Unidad Funcional'] = g2('UNIDAD FUNCIONAL')
     if 'MODALIDAD' in cols:
         df_n['Modalidad'] = g2('MODALIDAD')
@@ -251,6 +261,52 @@ def construir_variable(df_in):
         axis=1
     )
 
+def empresa_desde_nombre_archivo(nombre_archivo):
+    """Deriva un nombre de empresa a partir del nombre del archivo cargado."""
+    base = os.path.splitext(os.path.basename(str(nombre_archivo)))[0]
+    base = re.sub(r'\s*\(\d+\)\s*$', '', base)   # sufijos de copia: "archivo (1)"
+    base = re.sub(r'[_\-]+', ' ', base)
+    return ' '.join(base.split()).strip()
+
+
+def asegurar_empresa(df_in, nombre_archivo):
+    """
+    Garantiza la columna 'EMPRESA' para cualquier estructura:
+    - Usa la columna Empresa del archivo cuando existe y tiene dato.
+    - Si no existe, está vacía o hay filas vacías, usa la empresa del nombre del archivo
+      (editable por el usuario).
+    """
+    df_out = df_in.copy()
+    cols = {_norm(c): c for c in df_out.columns}
+
+    if 'EMPRESA' in cols:
+        serie = df_out[cols['EMPRESA']].fillna('').astype(str).str.strip()
+        serie = serie.mask(serie.str.upper().isin(['', 'NAN', 'NONE', 'NAT']), '')
+    else:
+        serie = pd.Series('', index=df_out.index, dtype=object)
+
+    faltan = serie == ''
+    if faltan.any():
+        sugerida = empresa_desde_nombre_archivo(nombre_archivo)
+        if 'EMPRESA' not in cols:
+            motivo = "El archivo no trae el campo Empresa"
+        elif faltan.all():
+            motivo = "El campo Empresa del archivo está vacío"
+        else:
+            motivo = f"{int(faltan.sum())} filas tienen Empresa vacía"
+        empresa_archivo = st.text_input(
+            f"🏢 {motivo}: empresa tomada del nombre del archivo (puedes corregirla)",
+            value=sugerida,
+            key=f"empresa_archivo_{nombre_archivo}"
+        )
+        empresa_archivo = empresa_archivo.strip() or sugerida or 'SIN EMPRESA'
+        serie = serie.mask(faltan, empresa_archivo)
+        st.info(f"🏢 Empresa asignada desde el nombre del archivo: {empresa_archivo}")
+
+    df_out['EMPRESA'] = serie
+    return df_out
+
+
 # ============================================================
 # CONTENIDO PRINCIPAL
 # ============================================================
@@ -270,6 +326,9 @@ if uploaded_file is not None:
     if estructura_nueva:
         df = convertir_estructura_nueva(df)
         st.info(f"📊 Después de filtrar 'Asignada': {len(df)} filas")
+
+    # Empresa: columna del archivo o, si no viene, nombre del archivo cargado
+    df = asegurar_empresa(df, uploaded_file.name)
 
     if 'Numero de Identificación' in df.columns:
         df = df.sort_values(by='Numero de Identificación', ascending=True).reset_index(drop=True)
