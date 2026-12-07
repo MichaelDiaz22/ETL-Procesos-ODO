@@ -745,6 +745,21 @@ if uploaded_file is not None:
         st.success(f"✅ Después de filtrar citas duplicadas: {len(df_final)} filas (se eliminaron {len(df_temp) - len(df_final)} duplicados)")
         return df_final
 
+    # ============================================================
+    # NORMALIZACIÓN DE FECHAS + DIAGNÓSTICO
+    # ============================================================
+    # Garantizar que 'Fecha Programación_dt' esté normalizada (00:00:00) para que
+    # las comparaciones con las fechas del date_input sean exactas.
+    df['Fecha Programación_dt'] = pd.to_datetime(df['Fecha Programación_dt'], errors='coerce').dt.normalize()
+
+    if estructura_nueva:
+        n_nat = int(df['Fecha Programación_dt'].isna().sum())
+        if n_nat > 0:
+            st.warning(
+                f"⚠️ {n_nat} filas de 'F. Inicial cita' no pudieron parsearse como fecha "
+                f"y serán excluidas del filtro por fecha."
+            )
+
     all_empresas = df['EMPRESA'].unique().tolist() if 'EMPRESA' in df.columns else []
     all_ubicaciones = df['Ubicación'].unique().tolist() if 'Ubicación' in df.columns else []
     all_sedes = df['Sede'].unique().tolist() if 'Sede' in df.columns else []
@@ -793,6 +808,10 @@ if uploaded_file is not None:
                     filtered_unidades = []
         return filtered_sedes, filtered_unidades
 
+    # Hash estable de los datos para que las keys de los widgets se
+    # reinicien si cambian los datos (mismo nombre de archivo, datos distintos)
+    hash_datos = f"{min_date}_{max_date}".replace(':', '-').replace(' ', '_')
+
     filters = []
     for i in range(num_files):
         st.subheader(f"Filters for Output File {i+1}")
@@ -801,7 +820,7 @@ if uploaded_file is not None:
             selected_empresas = st.multiselect(
                 f"Select Empresa(s) for File {i+1}",
                 options=all_empresas,
-                key=f"empresa_{i}",
+                key=f"empresa_{hash_datos}_{i}",
                 default=all_empresas
             )
             filtered_sedes, _ = get_filtered_options(selected_empresas)
@@ -809,14 +828,14 @@ if uploaded_file is not None:
             selected_sedes = st.multiselect(
                 f"Select Sede(s) for File {i+1}",
                 options=filtered_sedes,
-                key=f"sede_{i}",
+                key=f"sede_{hash_datos}_{i}",
                 default=default_sedes
             )
         with col2:
             selected_ubicaciones = st.multiselect(
                 f"Select Ubicación(s) for File {i+1}",
                 options=all_ubicaciones,
-                key=f"ubicacion_{i}",
+                key=f"ubicacion_{hash_datos}_{i}",
                 default=all_ubicaciones
             )
             _, filtered_unidades = get_filtered_options(selected_empresas, selected_sedes)
@@ -824,7 +843,7 @@ if uploaded_file is not None:
             selected_unidades = st.multiselect(
                 f"Select Unidad Funcional(es) for File {i+1}",
                 options=filtered_unidades,
-                key=f"unidad_{i}",
+                key=f"unidad_{hash_datos}_{i}",
                 default=default_unidades
             )
 
@@ -832,8 +851,8 @@ if uploaded_file is not None:
             default_start_date = min_date.date()
             default_end_date = max_date.date()
             limites = {'min_value': default_start_date, 'max_value': default_end_date}
-            # La key incluye archivo y rango para que se reinicie al cargar otro archivo
-            sufijo_key = f"{uploaded_file.name}_{default_start_date}_{default_end_date}_{i}"
+            # La key incluye archivo + hash de datos + partición
+            sufijo_key = f"{uploaded_file.name}_{hash_datos}_{i}"
         else:
             default_start_date = datetime(2025, 10, 15).date()
             default_end_date = datetime(2025, 10, 16).date()
@@ -892,9 +911,13 @@ if uploaded_file is not None:
                 unidad_mask = filtered_df['Unidad Funcional'].isin(file_filters['unidades_funcionales'])
                 mask = mask & unidad_mask
 
-            start_date_ts = pd.Timestamp(file_filters['start_date'])
-            end_date_ts = pd.Timestamp(file_filters['end_date'])
-            date_mask = (filtered_df['Fecha Programación_dt'] >= start_date_ts) & (filtered_df['Fecha Programación_dt'] <= end_date_ts)
+            # Filtro de fechas: comparar contra fecha normalizada y usar .between
+            # con Timestamps normalizados para incluir todo el día final.
+            start_date_ts = pd.Timestamp(file_filters['start_date']).normalize()
+            end_date_ts = pd.Timestamp(file_filters['end_date']).normalize()
+            date_mask = filtered_df['Fecha Programación_dt'].dt.normalize().between(start_date_ts, end_date_ts)
+            # NaT no debe pasar el filtro
+            date_mask = date_mask.fillna(False)
             mask = mask & date_mask
 
             filtered_df = filtered_df.loc[mask].copy()
