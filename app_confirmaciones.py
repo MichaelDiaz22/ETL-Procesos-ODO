@@ -189,6 +189,57 @@ def mejor_sede(valor, sedes_catalogo):
     return valor
 
 
+def parsear_fecha_hora_robusto(serie):
+    """
+    Convierte "F. Inicial cita" a datetime sin importar cómo venga:
+    - datetime nativo de Excel
+    - número serial de Excel
+    - texto ISO (YYYY-MM-DD / YYYY/MM/DD, con o sin hora) -> año primero
+    - texto día/mes/año (DD/MM/YYYY, con o sin hora, AM/PM) -> día primero
+    """
+    if pd.api.types.is_datetime64_any_dtype(serie):
+        return serie
+
+    resultado = pd.Series(pd.NaT, index=serie.index, dtype='datetime64[ns]')
+
+    # Valores ya datetime/Timestamp dentro de una columna mixta
+    es_dt = serie.apply(lambda x: isinstance(x, (datetime, pd.Timestamp, dt.datetime)))
+    if es_dt.any():
+        resultado.loc[es_dt] = pd.to_datetime(serie[es_dt], errors='coerce')
+
+    resto = serie[~es_dt]
+    if len(resto) == 0:
+        return resultado
+
+    # Números seriales de Excel
+    num = pd.to_numeric(resto, errors='coerce')
+    es_num = num.notna() & (num > 20000) & (num < 80000)
+    if es_num.any():
+        resultado.loc[es_num[es_num].index] = pd.to_datetime(
+            num[es_num], unit='D', origin='1899-12-30', errors='coerce'
+        )
+
+    # Texto
+    txt = resto[~es_num].fillna('').astype(str).str.strip()
+    txt = txt.mask(txt.str.lower().isin(['', 'nan', 'nat', 'none']), '')
+    txt = txt.str.replace(r'\s+', ' ', regex=True)
+    txt = txt.str.replace(r'(?i)\ba\.?\s?m\.?', 'AM', regex=True)
+    txt = txt.str.replace(r'(?i)\bp\.?\s?m\.?', 'PM', regex=True)
+
+    iso = txt.str.match(r'^\d{4}[-/.]\d{1,2}[-/.]\d{1,2}')
+    if iso.any():
+        resultado.loc[iso[iso].index] = pd.to_datetime(
+            txt[iso].str.replace('/', '-', regex=False).str.replace('.', '-', regex=False),
+            errors='coerce', dayfirst=False, format='mixed'
+        )
+    otros = (~iso) & (txt != '')
+    if otros.any():
+        resultado.loc[otros[otros].index] = pd.to_datetime(
+            txt[otros], errors='coerce', dayfirst=True, format='mixed'
+        )
+    return resultado
+
+
 def convertir_estructura_nueva(df_raw):
     """
     Convierte la estructura nueva a los nombres de columnas que usa todo el
@@ -250,9 +301,7 @@ def convertir_estructura_nueva(df_raw):
         st.warning("⚠️ Centros de atención sin coincidencia clara con una sede: " + ", ".join(sin_match))
 
     # Fecha y hora a partir de "F. Inicial cita"
-    f_ini = g2('F. INICIAL CITA')
-    if not pd.api.types.is_datetime64_any_dtype(f_ini):
-        f_ini = pd.to_datetime(f_ini, errors='coerce', dayfirst=True)
+    f_ini = parsear_fecha_hora_robusto(g2('F. INICIAL CITA'))
     df_n['Fecha Programación_dt'] = f_ini.dt.normalize()
     df_n['Hora Cita'] = f_ini.dt.strftime('%I:%M %p').str.lstrip('0').fillna('')
 
@@ -709,7 +758,7 @@ if uploaded_file is not None:
     max_date = df['Fecha Programación_dt'].max()
 
     if pd.notna(min_date) and pd.notna(max_date):
-        st.info(f"📅 Rango de fechas en los datos: {min_date.date()} a {max_date.date()}")
+        st.info(f"📅 Rango de fechas en los datos: {min_date.strftime('%Y/%m/%d')} a {max_date.strftime('%Y/%m/%d')}")
     else:
         st.warning("⚠️ No se pudieron detectar fechas válidas en los datos")
 
@@ -782,12 +831,25 @@ if uploaded_file is not None:
         if pd.notna(min_date) and pd.notna(max_date):
             default_start_date = min_date.date()
             default_end_date = max_date.date()
+            limites = {'min_value': default_start_date, 'max_value': default_end_date}
+            # La key incluye archivo y rango para que se reinicie al cargar otro archivo
+            sufijo_key = f"{uploaded_file.name}_{default_start_date}_{default_end_date}_{i}"
         else:
             default_start_date = datetime(2025, 10, 15).date()
             default_end_date = datetime(2025, 10, 16).date()
+            limites = {}
+            sufijo_key = f"{uploaded_file.name}_sin_fechas_{i}"
 
-        start_date = st.date_input(f"Select Start Date for File {i+1}", key=f"start_date_{i}", value=default_start_date)
-        end_date = st.date_input(f"Select End Date for File {i+1}", key=f"end_date_{i}", value=default_end_date)
+        start_date = st.date_input(
+            f"Select Start Date for File {i+1}", key=f"start_date_{sufijo_key}",
+            value=default_start_date, format="YYYY/MM/DD", **limites
+        )
+        end_date = st.date_input(
+            f"Select End Date for File {i+1}", key=f"end_date_{sufijo_key}",
+            value=default_end_date, format="YYYY/MM/DD", **limites
+        )
+        if start_date > end_date:
+            st.error(f"⚠️ En el archivo {i+1} la fecha inicial es mayor que la final.")
 
         filters.append({
             'empresas': selected_empresas,
