@@ -49,7 +49,7 @@ with st.sidebar:
         st.markdown("""
         Si el archivo trae las columnas `F. Inicial cita`, `Estado cita` y `Centro Atención`, se aplica esta conversión **antes** de todas las reglas:
 
-        - **Filtro:** solo filas con `Estado cita = Asignada`.
+        - **Filtro:** solo filas con `Estado cita` = `Asignada` o `PreAsignada` (los demás estados se descartan).
         - **Fecha y hora:** se derivan de `F. Inicial cita` (mismos formatos de salida de siempre).
         - **Sede:** se obtiene de `Centro Atención` por **mayor coincidencia** con la lista de sedes (el dato no trae la ciudad al final).
         - **Empresa:** ver la regla de Empresa más abajo (aplica a ambas estructuras).
@@ -192,7 +192,7 @@ def mejor_sede(valor, sedes_catalogo):
 def convertir_estructura_nueva(df_raw):
     """
     Convierte la estructura nueva a los nombres de columnas que usa todo el
-    procesamiento existente. Solo conserva citas con Estado cita = 'Asignada'.
+    procesamiento existente. Solo conserva citas con Estado cita = 'Asignada' o 'PreAsignada'.
     """
     cols = {_norm(c): c for c in df_raw.columns}
 
@@ -202,9 +202,13 @@ def convertir_estructura_nueva(df_raw):
         return pd.Series('', index=df_raw.index)
 
     total_inicial = len(df_raw)
-    estado = g('ESTADO CITA').fillna('').astype(str).map(_norm)
-    df_n = df_raw.loc[estado == 'ASIGNADA'].copy()
-    st.info(f"🆕 Estructura nueva detectada. Solo 'Asignada': {len(df_n)} de {total_inicial} filas")
+    ESTADOS_VALIDOS = {'ASIGNADA', 'PREASIGNADA'}
+    estado = (
+        g('ESTADO CITA').fillna('').astype(str).map(_norm)
+        .str.replace(r'[\s\-_]+', '', regex=True)   # tolera "Pre Asignada" / "Pre-Asignada"
+    )
+    df_n = df_raw.loc[estado.isin(ESTADOS_VALIDOS)].copy()
+    st.info(f"🆕 Estructura nueva detectada. Solo 'Asignada' o 'PreAsignada': {len(df_n)} de {total_inicial} filas")
 
     def g2(nombre):
         return df_n[cols[nombre]] if nombre in cols else pd.Series('', index=df_n.index)
@@ -325,7 +329,7 @@ if uploaded_file is not None:
     estructura_nueva = es_estructura_nueva(df)
     if estructura_nueva:
         df = convertir_estructura_nueva(df)
-        st.info(f"📊 Después de filtrar 'Asignada': {len(df)} filas")
+        st.info(f"📊 Después de filtrar por estado (Asignada / PreAsignada): {len(df)} filas")
 
     # Empresa: columna del archivo o, si no viene, nombre del archivo cargado
     df = asegurar_empresa(df, uploaded_file.name)
