@@ -642,11 +642,50 @@ def _etiqueta_periodo_corta(p):
     return e.replace(" 20", "-")
 
 # ============================================================
+# ORDEN CRONOLÓGICO DE PERIODOS
+# ============================================================
+def _clave_orden_periodo(llave):
+    """
+    Clave de orden cronológico para etiquetas de periodo:
+    'Enero 2026', 'Bimestre 1 2026', 'Trimestre 2 2026', 'Semestre 1 2026', 'Año 2026'.
+    Ordena por año y luego por mes / número de bimestre, trimestre o semestre.
+    """
+    llave_lower = normalizar(llave)          # 'Año 2026' -> 'ano 2026'
+    m_anio = re.search(r"(20\d{2})", llave_lower)
+    anio = int(m_anio.group(1)) if m_anio else 0
+
+    m = re.search(r"bimestre\s*(\d)", llave_lower)
+    if m: return (anio, 0, int(m.group(1)))
+    m = re.search(r"trimestre\s*(\d)", llave_lower)
+    if m: return (anio, 1, int(m.group(1)))
+    m = re.search(r"semestre\s*(\d)", llave_lower)
+    if m: return (anio, 2, int(m.group(1)))
+    if llave_lower.startswith("ano "):
+        return (anio, 3, 0)
+    for num_mes, nombre_mes in MESES_ES.items():
+        if re.search(rf"\b{normalizar(nombre_mes)}\b", llave_lower):
+            return (anio, 4, num_mes)
+    return (anio, 5, 0)
+
+def _ordenar_llaves_cronologicamente(diccionario):
+    return dict(sorted(diccionario.items(), key=lambda item: _clave_orden_periodo(item[0])))
+
+def _periodos_ordenados(periodos):
+    """Lista de etiquetas de periodo únicas, en orden cronológico (enero -> diciembre)."""
+    unicos = list(dict.fromkeys(str(p) for p in periodos))
+    return sorted(unicos, key=_clave_orden_periodo)
+
+def _sedes_ordenadas(sedes):
+    """Orden fijo de sedes para la leyenda (el de COLUMNAS_RESUMEN)."""
+    presentes = set(sedes)
+    return [s for s in COLUMNAS_RESUMEN if s in presentes]
+
+# ============================================================
 # AGRUPACIÓN Y ORDEN
 # ============================================================
 def agrupar_consolidados(consolidados_por_periodo, agrupacion):
     if agrupacion == "Mes":
-        return consolidados_por_periodo
+        return _ordenar_llaves_cronologicamente(consolidados_por_periodo)
 
     agrupado = {}
     for periodo_etiqueta, data_sedes in consolidados_por_periodo.items():
@@ -684,35 +723,7 @@ def agrupar_consolidados(consolidados_por_periodo, agrupacion):
             for k, v in vals.items():
                 agrupado[llave][sede][k] += v
 
-    return agrupado
-
-def _ordenar_llaves_cronologicamente(diccionario):
-    def clave_orden(llave):
-        llave_lower = normalizar(llave)
-        m_anio = re.search(r"(20\d{2})", llave_lower)
-        anio = int(m_anio.group(1)) if m_anio else 0
-        
-        if "bimestre" in llave_lower:
-            m_num = re.search(r"bimestre\s*(\d)", llave_lower)
-            num = int(m_num.group(1)) if m_num else 0
-            return (anio, 0, num)
-        elif "trimestre" in llave_lower:
-            m_num = re.search(r"trimestre\s*(\d)", llave_lower)
-            num = int(m_num.group(1)) if m_num else 0
-            return (anio, 1, num)
-        elif "semestre" in llave_lower:
-            m_num = re.search(r"semestre\s*(\d)", llave_lower)
-            num = int(m_num.group(1)) if m_num else 0
-            return (anio, 2, num)
-        elif "año" in llave_lower:
-            return (anio, 3, 0)
-        else:
-            for num_mes, nombre_mes in MESES_ES.items():
-                if normalizar(nombre_mes) in llave_lower:
-                    return (anio, 4, num_mes)
-            return (anio, 5, 0)
-
-    return dict(sorted(diccionario.items(), key=lambda item: clave_orden(item[0])))
+    return _ordenar_llaves_cronologicamente(agrupado)
 
 # ============================================================
 # PROCESAMIENTO CACHEADO
@@ -1464,6 +1475,9 @@ def procesar_todo(files_data, periodo_manual=None):
             }
         consolidados_por_periodo[etiqueta_periodo] = data_periodo
 
+    # Orden cronológico (enero -> diciembre, año por año) para todas las gráficas.
+    consolidados_por_periodo = _ordenar_llaves_cronologicamente(consolidados_por_periodo)
+
     df_errores_tarifas = pd.DataFrame(registros_errores_tarifas)
 
     return {
@@ -1507,7 +1521,9 @@ def generar_grafica_dinero(_consolidados_por_periodo, firma):
     df = pd.DataFrame(datos)
     if df.empty or df["Valor"].sum() == 0: return None
     fig, ax = plt.subplots(figsize=(12, 7))
-    sns.barplot(data=df, x="Periodo", y="Valor", hue="Sede", ax=ax) 
+    sns.barplot(data=df, x="Periodo", y="Valor", hue="Sede", ax=ax,
+                order=_periodos_ordenados(df["Periodo"]),
+                hue_order=_sedes_ordenadas(df["Sede"]))
     def _fmt_corto(v):
         if v <= 0: return ""
         if v >= 1_000_000: return f"${v/1_000_000:,.1f}M".replace(".", ",")
@@ -1536,7 +1552,9 @@ def generar_grafica_cobertura(_consolidados_por_periodo, firma):
     df = pd.DataFrame(datos)
     if df.empty or df["Cobertura"].sum() == 0: return None
     fig, ax = plt.subplots(figsize=(12, 7))
-    sns.barplot(data=df, x="Periodo", y="Cobertura", hue="Sede", ax=ax) 
+    sns.barplot(data=df, x="Periodo", y="Cobertura", hue="Sede", ax=ax,
+                order=_periodos_ordenados(df["Periodo"]),
+                hue_order=_sedes_ordenadas(df["Sede"]))
     for container in ax.containers:
         ax.bar_label(container, labels=[f"{v:.1f}%".replace(".", ",") if v > 0 else "" for v in container.datavalues], fontsize=8, rotation=90, padding=3, label_type="edge", fontweight="bold")
     ax.axhline(70, color="red", linestyle="--", label="Meta 70%")
@@ -1563,9 +1581,7 @@ def generar_grafica_participacion_fase_general(_consolidados_por_periodo, firma)
     df = pd.DataFrame(datos)
     if df.empty: return None
 
-    periodos = list(df["Periodo"].unique())
-    orden = _ordenar_llaves_cronologicamente({p: {} for p in periodos})
-    df["Periodo"] = pd.Categorical(df["Periodo"], categories=list(orden.keys()), ordered=True)
+    df["Periodo"] = pd.Categorical(df["Periodo"], categories=_periodos_ordenados(df["Periodo"]), ordered=True)
 
     cols_fases = ["Fase 1 - Ambulatorio", "Fase 2 - Hospitalario", "Fase 3 - Quirúrgico"]
     df = df.set_index(["Periodo", "Sede"])
@@ -1578,6 +1594,8 @@ def generar_grafica_participacion_fase_general(_consolidados_por_periodo, firma)
     fig, ax = plt.subplots(figsize=(18, max(8, len(df_pct) * 0.32)))
     df_pct.plot(kind="barh", stacked=True, ax=ax,
                 color=["#305496", "#D1615D", "#85C17E"], width=0.8)
+    # En barras horizontales el primer elemento queda abajo: se invierte para leer de arriba (enero) hacia abajo.
+    ax.invert_yaxis()
     for container in ax.containers:
         vals = [v.get_width() for v in container]
         labels = [f"{v:.1f}%".replace(".", ",") if v >= 5 else "" for v in vals]
@@ -1607,8 +1625,7 @@ def generar_grafica_participacion_fase_sede_individual(_consolidados_por_periodo
     df = pd.DataFrame(datos)
     if df.empty: return None
 
-    orden = _ordenar_llaves_cronologicamente({p: {} for p in df["Periodo"].unique()})
-    df["Periodo"] = pd.Categorical(df["Periodo"], categories=list(orden.keys()), ordered=True)
+    df["Periodo"] = pd.Categorical(df["Periodo"], categories=_periodos_ordenados(df["Periodo"]), ordered=True)
     df = df.sort_values("Periodo").reset_index(drop=True)
 
     cols_fases = ["Fase 1 - Ambulatorio", "Fase 2 - Hospitalario", "Fase 3 - Quirúrgico"]
@@ -1643,7 +1660,8 @@ def generar_grafica_dinero_total(_consolidados_por_periodo, firma):
     df = pd.DataFrame(datos)
     if df.empty or df["Valor"].sum() == 0: return None
     fig, ax = plt.subplots(figsize=(10, 6))
-    sns.barplot(data=df, x="Periodo", y="Valor", ax=ax, color="#305496") 
+    sns.barplot(data=df, x="Periodo", y="Valor", ax=ax, color="#305496",
+                order=_periodos_ordenados(df["Periodo"]))
     def _fmt_corto(v):
         if v <= 0: return ""
         if v >= 1_000_000: return f"${v/1_000_000:,.1f}M".replace(".", ",")
@@ -1671,7 +1689,8 @@ def generar_grafica_cobertura_total(_consolidados_por_periodo, firma):
     df = pd.DataFrame(datos)
     if df.empty or df["Cobertura"].sum() == 0: return None
     fig, ax = plt.subplots(figsize=(10, 6))
-    sns.barplot(data=df, x="Periodo", y="Cobertura", ax=ax, color="#305496") 
+    sns.barplot(data=df, x="Periodo", y="Cobertura", ax=ax, color="#305496",
+                order=_periodos_ordenados(df["Periodo"]))
     for container in ax.containers:
         ax.bar_label(container, labels=[f"{v:.1f}%".replace(".", ",") if v > 0 else "" for v in container.datavalues], fontsize=9, rotation=90, padding=3, label_type="edge", fontweight="bold")
     ax.axhline(70, color="red", linestyle="--", label="Meta 70%")
@@ -1692,11 +1711,10 @@ def generar_grafica_participacion_fase_total(_consolidados_por_periodo, firma):
         f2 = sum(vals.get("dinero_interfaz_fase_2", 0) for vals in data_sedes.values())
         f3 = sum(vals.get("dinero_interfaz_fase_3", 0) for vals in data_sedes.values())
         datos.append({"Periodo": periodo, "Fase 1 - Ambulatorio": f1, "Fase 2 - Hospitalario": f2, "Fase 3 - Quirúrgico": f3})
-    df = pd.DataFrame(datos).set_index("Periodo")
+    df = pd.DataFrame(datos)
     if df.empty: return None
-    periodos_unicos = list(df.index)
-    ordenados_dict = _ordenar_llaves_cronologicamente({p: {} for p in periodos_unicos})
-    df = df.reindex(list(ordenados_dict.keys()))
+    df = df.set_index("Periodo")
+    df = df.reindex(_periodos_ordenados(df.index))
     total_por_fila = df.sum(axis=1)
     df_pct = df.div(total_por_fila.replace(0, pd.NA), axis=0).fillna(0) * 100
     fig, ax = plt.subplots(figsize=(10, 6))
@@ -1722,12 +1740,11 @@ def generar_grafica_participacion_sede_total(_consolidados_por_periodo, firma):
             datos.append({"Periodo": periodo, "Sede": sede, "Valor": vals["dinero_interfaz"]})
     df = pd.DataFrame(datos)
     if df.empty: return None
-    periodos_unicos = list(df["Periodo"].unique())
-    ordenados_dict = _ordenar_llaves_cronologicamente({p: {} for p in periodos_unicos})
-    df["Periodo"] = pd.Categorical(df["Periodo"], categories=list(ordenados_dict.keys()), ordered=True)
-    df["Total_Periodo"] = df.groupby("Periodo")["Valor"].transform("sum")
+    df["Periodo"] = pd.Categorical(df["Periodo"], categories=_periodos_ordenados(df["Periodo"]), ordered=True)
+    df["Total_Periodo"] = df.groupby("Periodo", observed=False)["Valor"].transform("sum")
     df["Porcentaje"] = df.apply(lambda r: (r["Valor"] / r["Total_Periodo"] * 100) if r["Total_Periodo"] > 0 else 0, axis=1)
-    df_melt = df.pivot_table(index="Periodo", columns="Sede", values="Porcentaje", fill_value=0)
+    df_melt = df.pivot_table(index="Periodo", columns="Sede", values="Porcentaje", fill_value=0, observed=False)
+    df_melt = df_melt.reindex(columns=_sedes_ordenadas(df_melt.columns))
     fig, ax = plt.subplots(figsize=(10, 6))
     df_melt.plot(kind="bar", stacked=True, ax=ax, width=0.6, colormap="tab10") 
     for container in ax.containers:
@@ -1752,7 +1769,7 @@ def generar_excel_bytes(resultados, periodo_etiqueta, periodo_inicio, periodo_fi
     tabla_consolidada = resultados["tabla_consolidada"]
     resumen_verifica = resultados["resumen_verifica"]
     totales_sin_match_atenciones_df = resultados["totales_sin_match_atenciones_df"]
-    consolidados_por_periodo = resultados["consolidados_por_periodo"]
+    consolidados_por_periodo = _ordenar_llaves_cronologicamente(resultados["consolidados_por_periodo"])
     df_errores_tarifas = resultados.get("df_errores_tarifas", pd.DataFrame())
 
     wb = Workbook()
@@ -1863,6 +1880,7 @@ def generar_excel_bytes(resultados, periodo_etiqueta, periodo_inicio, periodo_fi
         ("Consolidado", "Suma de las 3 fases. Porcentajes recalculados."),
         ("Gráficas / Históricos", "Las gráficas usan los valores de la tabla CONSOLIDADO de cada periodo (en históricos se lee la sección 'CONSOLIDADO - TODAS LAS FASES'); las fases solo se usan para el desglose de participación por fase."),
         ("Agrupación", "Las gráficas permiten agrupar por Mes, Bimestre, Trimestre, Semestre o Año."),
+        ("Orden de periodos", "Los periodos se muestran en orden cronológico ascendente (enero a diciembre, año por año)."),
         ("Errores de tarifas", "Base única con todos los registros clasificados como 'tarifa diferente' o 'tarifas no aplican'."),
     ]
     for i, (c1, c2) in enumerate(reglas, start=1):
@@ -1904,7 +1922,9 @@ def generar_excel_bytes(resultados, periodo_etiqueta, periodo_inicio, periodo_fi
 
         if not df_g1.empty and df_g1["Valor"].sum() > 0:
             fig, ax = plt.subplots(figsize=(12, 7))
-            sns.barplot(data=df_g1, x="Periodo", y="Valor", hue="Sede", ax=ax) 
+            sns.barplot(data=df_g1, x="Periodo", y="Valor", hue="Sede", ax=ax,
+                        order=_periodos_ordenados(df_g1["Periodo"]),
+                        hue_order=_sedes_ordenadas(df_g1["Sede"]))
             for container in ax.containers:
                 ax.bar_label(container, labels=[f"${v/1e6:,.1f}M".replace(".", ",") if v > 0 else "" for v in container.datavalues], fontsize=8, rotation=90, padding=3, label_type="edge", fontweight="bold")
             ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda x, _: f"${x:,.0f}".replace(",", ".")))
@@ -1927,7 +1947,9 @@ def generar_excel_bytes(resultados, periodo_etiqueta, periodo_inicio, periodo_fi
 
         if not df_g2.empty and df_g2["Cobertura"].sum() > 0:
             fig, ax = plt.subplots(figsize=(12, 7))
-            sns.barplot(data=df_g2, x="Periodo", y="Cobertura", hue="Sede", ax=ax) 
+            sns.barplot(data=df_g2, x="Periodo", y="Cobertura", hue="Sede", ax=ax,
+                        order=_periodos_ordenados(df_g2["Periodo"]),
+                        hue_order=_sedes_ordenadas(df_g2["Sede"]))
             for container in ax.containers:
                 ax.bar_label(container, labels=[f"{v:.1f}%".replace(".", ",") if v > 0 else "" for v in container.datavalues], fontsize=8, rotation=90, padding=3, label_type="edge", fontweight="bold")
             ax.axhline(70, color="red", linestyle="--", label="Meta 70%")
@@ -1951,16 +1973,15 @@ def generar_excel_bytes(resultados, periodo_etiqueta, periodo_inicio, periodo_fi
                 })
         df_g3 = pd.DataFrame(datos_g3)
         if not df_g3.empty:
-            periodos3 = list(df_g3["Periodo"].unique())
-            orden3 = _ordenar_llaves_cronologicamente({p: {} for p in periodos3})
-            df_g3["Periodo"] = pd.Categorical(df_g3["Periodo"], categories=list(orden3.keys()), ordered=True)
+            orden3 = _periodos_ordenados(df_g3["Periodo"])
+            df_g3["Periodo"] = pd.Categorical(df_g3["Periodo"], categories=orden3, ordered=True)
 
             cols_fases3 = ["Fase 1 - Ambulatorio", "Fase 2 - Hospitalario", "Fase 3 - Quirúrgico"]
             df_g3 = df_g3.set_index(["Sede", "Periodo"])
             tot_g3 = df_g3[cols_fases3].sum(axis=1)
             df_g3_pct = df_g3[cols_fases3].div(tot_g3.replace(0, pd.NA), axis=0).fillna(0) * 100
 
-            sedes3 = sorted(df_g3_pct.index.get_level_values("Sede").unique())
+            sedes3 = _sedes_ordenadas(df_g3_pct.index.get_level_values("Sede").unique())
             n_sedes3 = len(sedes3)
             n_cols3 = 3
             n_filas3 = (n_sedes3 + n_cols3 - 1) // n_cols3
@@ -1970,7 +1991,9 @@ def generar_excel_bytes(resultados, periodo_etiqueta, periodo_inicio, periodo_fi
 
             for i, sede in enumerate(sedes3):
                 ax = axes[i // n_cols3][i % n_cols3]
-                datos_sede = df_g3_pct.loc[sede].reindex(list(orden3.keys())).fillna(0)
+                datos_sede = df_g3_pct.loc[sede]
+                datos_sede.index = datos_sede.index.astype(str)
+                datos_sede = datos_sede.reindex(orden3).fillna(0)
                 x = range(len(datos_sede.index))
                 bottom = [0] * len(x)
                 for j, col in enumerate(cols_fases3):
@@ -2007,7 +2030,8 @@ def generar_excel_bytes(resultados, periodo_etiqueta, periodo_inicio, periodo_fi
         df_g4 = pd.DataFrame(datos_g4)
         if not df_g4.empty and df_g4["Valor"].sum() > 0:
             fig, ax = plt.subplots(figsize=(10, 6))
-            sns.barplot(data=df_g4, x="Periodo", y="Valor", ax=ax, color="#305496") 
+            sns.barplot(data=df_g4, x="Periodo", y="Valor", ax=ax, color="#305496",
+                        order=_periodos_ordenados(df_g4["Periodo"]))
             for container in ax.containers:
                 ax.bar_label(container, labels=[f"${v/1e6:,.1f}M".replace(".", ",") if v > 0 else "" for v in container.datavalues], fontsize=9, rotation=90, padding=3, label_type="edge", fontweight="bold")
             ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda x, _: f"${x:,.0f}".replace(",", ".")))
@@ -2028,7 +2052,8 @@ def generar_excel_bytes(resultados, periodo_etiqueta, periodo_inicio, periodo_fi
         df_g5 = pd.DataFrame(datos_g5)
         if not df_g5.empty and df_g5["Cobertura"].sum() > 0:
             fig, ax = plt.subplots(figsize=(10, 6))
-            sns.barplot(data=df_g5, x="Periodo", y="Cobertura", ax=ax, color="#305496") 
+            sns.barplot(data=df_g5, x="Periodo", y="Cobertura", ax=ax, color="#305496",
+                        order=_periodos_ordenados(df_g5["Periodo"]))
             for container in ax.containers:
                 ax.bar_label(container, labels=[f"{v:.1f}%".replace(".", ",") if v > 0 else "" for v in container.datavalues], fontsize=9, rotation=90, padding=3, label_type="edge", fontweight="bold")
             ax.axhline(70, color="red", linestyle="--", label="Meta 70%")
@@ -2087,8 +2112,8 @@ if uploaded_files:
 
     with tabs[1]:
         st.markdown("### Análisis histórico comparativo entre periodos")
-        st.caption("Los gráficos usan los valores de la tabla CONSOLIDADO de cada periodo.")
-        consolidados = resultados["consolidados_por_periodo"]
+        st.caption("Los gráficos usan los valores de la tabla CONSOLIDADO de cada periodo, en orden cronológico.")
+        consolidados = _ordenar_llaves_cronologicamente(resultados["consolidados_por_periodo"])
         if not consolidados:
             st.info("No hay datos históricos suficientes para generar el análisis.")
         else:
