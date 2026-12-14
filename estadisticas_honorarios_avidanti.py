@@ -25,7 +25,9 @@ st.title("📊 ANÁLISIS DE GESTIÓN DE HONORARIOS MÉDICOS POR INTERFAZ")
 st.markdown(
     "Carga múltiples archivos Excel. Se clasificarán automáticamente en "
     "**Ventas**, **Atenciones del especialista**, **Totales** o **Histórico**. "
-    "Los registros individuales de $100 millones o más se reportan como errores y no se suman."
+    "Los registros individuales de $100 millones o más se reportan como errores y no se suman, "
+    "salvo cuando en **Ventas** el valor de esa misma venta y código de producto es menor a $100 millones: "
+    "en ese caso se suman (cantidad y valor) usando únicamente el valor de Ventas, y se conserva el registro en la base de errores."
 )
 
 # ============================================================
@@ -112,7 +114,8 @@ ALIAS_COLUMNAS_VENTAS = {
 
 UMBRAL_COINCIDENCIA = 0.60
 
-# Un registro individual >= $100 millones se considera atípico y no se suma.
+# Un registro individual >= $100 millones se considera atípico y no se suma,
+# salvo que Ventas tenga para esa venta + código un valor válido (< $100 millones).
 LIMITE_VALOR_REGISTRO = 100_000_000
 
 MAPA_FASES = [
@@ -222,6 +225,10 @@ ESTADO_FACTURADA = {"facturada"}
 MESES_ES = {1: "Enero", 2: "Febrero", 3: "Marzo", 4: "Abril", 5: "Mayo", 6: "Junio", 7: "Julio", 8: "Agosto", 9: "Septiembre", 10: "Octubre", 11: "Noviembre", 12: "Diciembre"}
 SUFIJOS_POR_TABLA = {"Fase 1": "consulta externa", "Fase 2": "hospitalario", "Fase 3": "quirúrgico", "Consolidado": "consolidado"}
 PREFIJOS_POR_TABLA = {"Fase 1": "ambulatorio", "Fase 2": "hospitalario", "Fase 3": "quirúrgico", "Consolidado": "consolidado"}
+
+CATEGORIA_VALOR_ALTO = "valor individual extraordinariamente alto (>= $100 millones)"
+TXT_SUMADO_CON_VENTAS = "Sí (se sumó el valor de Ventas < $100 millones)"
+TXT_NO_SUMADO = "No"
 
 # ============================================================
 # FUNCIONES AUXILIARES DE FORMATO
@@ -911,10 +918,9 @@ def procesar_todo(files_data, periodo_manual=None):
 
             valor_liquidado_num = convertir_a_numero(atenciones_df[col_valor_liquidado]) if col_valor_liquidado is not None else pd.Series(0.0, index=atenciones_df.index)
             mask_valor_extremo_atenciones = valor_liquidado_num.abs() >= LIMITE_VALOR_REGISTRO
-            mask_valor_mayor_1000 = (valor_liquidado_num > 1000) & ~mask_valor_extremo_atenciones
 
-            # --- Cruce con Ventas: si la tarifa liquidada difiere del 'Valor facturado' de Ventas,
-            # se usa el valor de Ventas (una sola vez por venta + código de producto) ---
+            # --- Cruce con Ventas: se calcula ANTES de definir las máscaras de valor,
+            # porque un valor extremo en Atenciones puede "rescatarse" con el valor de Ventas ---
             col_at_venta = obtener_columna(atenciones_df, "Numero Venta")
             col_at_codigo = obtener_columna(atenciones_df, "Codigo de producto")
             col_at_prod = obtener_columna(atenciones_df, "Nombre del producto Venta")
@@ -931,7 +937,24 @@ def procesar_todo(files_data, periodo_manual=None):
                     [ventas_valor_por_codigo.get((v, c)) for v, c in zip(at_vno, at_cod)],
                     index=atenciones_df.index, dtype="float64"
                 )
-                tiene_ventas = valor_ventas_serie.notna() & (valor_ventas_serie > 0)
+
+            tiene_ventas = valor_ventas_serie.notna() & (valor_ventas_serie > 0)
+
+            # RESCATE: el valor de Atenciones es >= $100 millones, pero Ventas tiene un valor válido
+            # (> 1000 y < $100 millones) para la misma venta + código. Se suma SOLO el valor de Ventas.
+            ventas_valida_rescate = (
+                valor_ventas_serie.notna()
+                & (valor_ventas_serie > 1000)
+                & (valor_ventas_serie < LIMITE_VALOR_REGISTRO)
+            )
+            mask_extremo_rescatado = mask_valor_extremo_atenciones & ventas_valida_rescate
+
+            mask_valor_mayor_1000 = (
+                ((valor_liquidado_num > 1000) & ~mask_valor_extremo_atenciones)
+                | mask_extremo_rescatado
+            )
+
+            if at_vno is not None:
                 difiere = tiene_ventas & ((valor_ventas_serie - valor_liquidado_num).abs() > 0.01)
                 elegible = difiere & mask_verifica & mask_valor_mayor_1000 & sede_serie.notna()
                 clave_str = at_vno + "|" + at_cod
@@ -962,29 +985,35 @@ def procesar_todo(files_data, periodo_manual=None):
 
                     mask_dinero_base = mask_sede_fase & mask_verifica
                     mask_dinero_val = mask_dinero_base & mask_valor_mayor_1000
-                    # Valores extremos se excluyen de la sumatoria y se reportan como error.
+                    # Valores extremos sin respaldo válido en Ventas se excluyen de la sumatoria y se reportan como error.
                     mask_dinero_err = mask_dinero_base & ~mask_valor_mayor_1000
+                    # Se conserva la categorización de TODOS los valores extremos (rescatados o no).
                     mask_extremo_sede = mask_dinero_base & mask_valor_extremo_atenciones
 
                     if mask_extremo_sede.any():
                         for idx_at in atenciones_df.index[mask_extremo_sede]:
+                            fue_rescatado = bool(mask_extremo_rescatado.loc[idx_at])
+                            vv = valor_ventas_serie.loc[idx_at]
                             registros_errores_tarifas.append({
                                 "Fuente": "Atenciones",
                                 "Sede": cod,
                                 "Fase": fase,
-                                "Categoría de error": "valor individual extraordinariamente alto (>= $100 millones)",
+                                "Categoría de error": CATEGORIA_VALOR_ALTO,
+                                "Considerado en resumen": TXT_SUMADO_CON_VENTAS if fue_rescatado else TXT_NO_SUMADO,
                                 "No. de venta": atenciones_df.loc[idx_at, col_at_venta] if col_at_venta is not None else "",
                                 "Código producto": at_cod.loc[idx_at] if at_cod is not None else "",
                                 "Producto": atenciones_df.loc[idx_at, col_at_prod] if col_at_prod is not None else "",
                                 "Profesional": atenciones_df.loc[idx_at, col_at_esp] if col_at_esp is not None else "",
                                 "Valor liquidado (Atenciones)": float(valor_liquidado_num.loc[idx_at]),
-                                "Valor facturado en Ventas": valor_ventas_serie.loc[idx_at] if pd.notna(valor_ventas_serie.loc[idx_at]) else None,
-                                "Diferencia": None,
+                                "Valor facturado en Ventas": float(vv) if pd.notna(vv) else None,
+                                "Diferencia": (float(vv) - float(valor_liquidado_num.loc[idx_at])) if (fue_rescatado and pd.notna(vv)) else None,
                             })
 
                     if mask_dinero_val.any():
                         dinero_interfaz[fase][cod] = float(valor_ajustado[mask_dinero_val].sum())
-                        for idx_at in atenciones_df.index[mask_dinero_val & primera]:
+                        # Los rescatados ya quedaron registrados arriba con la categoría de valor extremo:
+                        # no se duplican como "tarifa diferente (Atenciones)".
+                        for idx_at in atenciones_df.index[mask_dinero_val & primera & ~mask_extremo_rescatado]:
                             registros_errores_tarifas.append({
                                 "Fuente": "Atenciones",
                                 "Sede": cod,
@@ -1060,7 +1089,25 @@ def procesar_todo(files_data, periodo_manual=None):
                         tarifas_filtro = totales_tarifa_num[mask_base]
                         indices = tarifas_filtro.index
                         mask_extremo = totales_tarifa_num.loc[indices].abs() >= LIMITE_VALOR_REGISTRO
-                        mask_valida = (totales_tarifa_num.loc[indices] >= 1000) & ~mask_extremo
+
+                        # RESCATE: tarifa de Totales >= $100 millones, pero Ventas tiene un valor válido
+                        # (>= 1000 y < $100 millones) para la misma venta + código.
+                        claves_idx = list(zip(
+                            totales_df.loc[indices, "_venta_no_norm"],
+                            totales_df.loc[indices, "_codigo_prod"],
+                        ))
+                        valores_ventas_idx = pd.Series(
+                            [ventas_valor_por_codigo.get(k) for k in claves_idx],
+                            index=indices, dtype="float64"
+                        )
+                        mask_rescatada = (
+                            mask_extremo
+                            & valores_ventas_idx.notna()
+                            & (valores_ventas_idx >= 1000)
+                            & (valores_ventas_idx < LIMITE_VALOR_REGISTRO)
+                        )
+
+                        mask_valida = ((totales_tarifa_num.loc[indices] >= 1000) & ~mask_extremo) | mask_rescatada
                         mask_error = ~mask_valida
 
                         for idx in indices[mask_valida]:
@@ -1069,6 +1116,7 @@ def procesar_todo(files_data, periodo_manual=None):
                             cod_prod = totales_df.loc[idx, "_codigo_prod"]
                             clave = (vno, cod_prod)
                             valor_ventas = ventas_valor_por_codigo.get(clave)
+                            es_rescatada = bool(mask_rescatada.loc[idx])
 
                             total_ventas_ce[fase][cod] += 1
 
@@ -1077,7 +1125,25 @@ def procesar_todo(files_data, periodo_manual=None):
                                 if clave not in claves_dinero_contadas:
                                     claves_dinero_contadas.add(clave)
                                     dinero_ambulatorio[fase][cod] += valor_ventas
-                                if abs(valor_ventas - valor_totales) > 0.01:
+
+                                if es_rescatada:
+                                    # Se conserva la categorización de valor extremo (y se indica que sí se sumó con Ventas)
+                                    registros_errores_tarifas.append({
+                                        "Sede": cod,
+                                        "Fase": fase,
+                                        "Fuente": "Totales",
+                                        "Categoría de error": CATEGORIA_VALOR_ALTO,
+                                        "Considerado en resumen": TXT_SUMADO_CON_VENTAS,
+                                        "No. de venta": totales_df.loc[idx, col_totales_venta_no],
+                                        "Código producto": cod_prod,
+                                        "Producto": totales_df.loc[idx, col_totales_producto] if col_totales_producto is not None else "",
+                                        "Profesional": totales_df.loc[idx, col_totales_profesional] if col_totales_profesional is not None else "",
+                                        "Tarifa Totales (reliquidado)": valor_totales,
+                                        "Valor original (Totales)": totales_df.loc[idx, col_totales_tarifa_reliq] if col_totales_tarifa_reliq is not None else "",
+                                        "Valor facturado en Ventas": valor_ventas,
+                                        "Diferencia": valor_ventas - valor_totales,
+                                    })
+                                elif abs(valor_ventas - valor_totales) > 0.01:
                                     registros_errores_tarifas.append({
                                         "Sede": cod,
                                         "Fase": fase,
@@ -1104,15 +1170,18 @@ def procesar_todo(files_data, periodo_manual=None):
                             for idx in idxs_err:
                                 cod_prod = totales_df.loc[idx, "_codigo_prod"]
                                 vno = totales_df.loc[idx, "_venta_no_norm"]
-                                registros_errores_tarifas.append({
+                                es_extremo_err = abs(float(totales_tarifa_num.loc[idx])) >= LIMITE_VALOR_REGISTRO
+                                registro_err = {
                                     "Sede": cod,
                                     "Fase": fase,
                                     "Fuente": "Totales",
                                     "Categoría de error": (
-                                        "valor individual extraordinariamente alto (>= $100 millones)"
-                                        if abs(float(totales_tarifa_num.loc[idx])) >= LIMITE_VALOR_REGISTRO
-                                        else "tarifas no aplican"
+                                        CATEGORIA_VALOR_ALTO if es_extremo_err else "tarifas no aplican"
                                     ),
+                                }
+                                if es_extremo_err:
+                                    registro_err["Considerado en resumen"] = TXT_NO_SUMADO
+                                registro_err.update({
                                     "No. de venta": totales_df.loc[idx, col_totales_venta_no],
                                     "Código producto": cod_prod,
                                     "Producto": totales_df.loc[idx, col_totales_producto] if col_totales_producto is not None else "",
@@ -1122,6 +1191,7 @@ def procesar_todo(files_data, periodo_manual=None):
                                     "Valor facturado en Ventas": ventas_valor_por_codigo.get((vno, cod_prod)),
                                     "Diferencia": None,
                                 })
+                                registros_errores_tarifas.append(registro_err)
 
             atenciones_nos_existentes = set()
             if not atenciones_df.empty:
@@ -1229,7 +1299,8 @@ def procesar_todo(files_data, periodo_manual=None):
                                     "Fuente": "Ventas",
                                     "Sede": cod,
                                     "Fase": fase,
-                                    "Categoría de error": "valor individual extraordinariamente alto (>= $100 millones)",
+                                    "Categoría de error": CATEGORIA_VALOR_ALTO,
+                                    "Considerado en resumen": TXT_NO_SUMADO,
                                     "No. de venta": ventas_df.loc[idx_extremo, col_ventas_venta_no] if col_ventas_venta_no is not None else "",
                                     "Código producto": ventas_df.loc[idx_extremo, col_ventas_codigo] if col_ventas_codigo is not None else "",
                                     "Producto": ventas_df.loc[idx_extremo, obtener_columna(ventas_df, "Nombre del Producto")] if obtener_columna(ventas_df, "Nombre del Producto") is not None else "",
@@ -1853,7 +1924,10 @@ def generar_excel_bytes(resultados, periodo_etiqueta, periodo_inicio, periodo_fi
             c.font = bold_white; c.fill = header_fill
         for i, (_, row) in enumerate(df_errores_tarifas.iterrows(), start=2):
             for j, col in enumerate(df_errores_tarifas.columns, start=1):
-                ws_err.cell(row=i, column=j, value=row[col])
+                valor_celda = row[col]
+                if pd.isna(valor_celda):
+                    valor_celda = None
+                ws_err.cell(row=i, column=j, value=valor_celda)
         for j in range(1, len(df_errores_tarifas.columns) + 1):
             ws_err.column_dimensions[get_column_letter(j)].width = 25
 
@@ -1866,12 +1940,16 @@ def generar_excel_bytes(resultados, periodo_etiqueta, periodo_inicio, periodo_fi
         ("", "Separadores numéricos: con un solo separador, si hay 4 o más dígitos a su izquierda es decimal (1234.56 = 1.234,56); si hay 1 a 3 dígitos a la izquierda y exactamente 3 a la derecha es separador de miles (107.500 = 107500); en otro caso es decimal (107.5 = 107,5). Con separadores repetidos o mezclados, el último es el decimal."),
         ("Periodo", ""), ("", "Se extrae del nombre del archivo (YYYY-MM, MM-YYYY, nombre de mes + año)."),
         ("Filtros previos", ""), ("", "En Totales: 'Total tarifas y recargos/descuentos' >= 1000."),
+        ("Valores >= $100 millones", ""),
+        ("", "Un registro individual (Atenciones o Totales) con valor >= $100 millones se categoriza como 'valor individual extraordinariamente alto (>= $100 millones)'. Por defecto no se suma y se reporta como error."),
+        ("", "EXCEPCIÓN: si en Ventas el valor de esa misma venta + código de producto es válido (> 1000 y < $100 millones), el registro SÍ se suma en cantidad y valor en las tablas de resumen, usando únicamente el valor de Ventas (una sola vez por venta + código para el dinero)."),
+        ("", "La categorización se conserva en 'Errores de tarifas' y la columna 'Considerado en resumen' indica si se sumó con el valor de Ventas o no."),
         ("Mapeo de (sede, fase)", ""), ("", "Match flexible contra el mapa Sede + Ubicación → Fase."),
         ("Cálculos por (sede, fase)", ""),
-        ("1. Revisadas por analistas", "Ubicación mapea + 'Nombre de Usuario que Verifica' NO vacío + 'Valor liquidado' > 1000."),
-        ("2. Avaladas subgerencia médica", "Revisadas + 'Usuario / Sub Medico' NO vacío + 'Valor liquidado' > 1000."),
-        ("3. Dinero enviado por interfaz", "Σ 'Valor liquidado' válido (> 1000). Si la tarifa difiere del 'Valor facturado' de Ventas (cruce por No. venta + código de producto), se suma el valor de Ventas UNA sola vez por (venta, código). Errores reportados aparte."),
-        ("4. Total ventas", "count(Totales ∩ Ventas con 'tarifas' >= 1000). Errores reportados aparte."),
+        ("1. Revisadas por analistas", "Ubicación mapea + 'Nombre de Usuario que Verifica' NO vacío + 'Valor liquidado' > 1000 (o valor >= $100 millones rescatado con Ventas < $100 millones)."),
+        ("2. Avaladas subgerencia médica", "Revisadas + 'Usuario / Sub Medico' NO vacío + 'Valor liquidado' > 1000 (o rescatado con Ventas)."),
+        ("3. Dinero enviado por interfaz", "Σ 'Valor liquidado' válido (> 1000). Si la tarifa difiere del 'Valor facturado' de Ventas (cruce por No. venta + código de producto), se suma el valor de Ventas UNA sola vez por (venta, código). Los valores >= $100 millones solo suman si Ventas tiene un valor < $100 millones (se suma el de Ventas). Errores reportados aparte."),
+        ("4. Total ventas", "count(Totales ∩ Ventas con 'tarifas' >= 1000, o tarifas >= $100 millones rescatadas con Ventas < $100 millones). Errores reportados aparte."),
         ("5. Dinero ventas", "Se toma el 'Valor facturado' de Ventas (o 'Valor Total' en el formato alterno), sumado UNA sola vez por (No. venta, primeros 6 dígitos de 'producto' en Totales = 'Código Producto' de Ventas). Si no hay coincidencia en Ventas se usa la 'tarifas (reliquidado)' de Totales. Si el valor de Ventas difiere de Totales se marca 'tarifa diferente'."),
         ("6. Porcentual faltante (META 30%)", "(Total ventas − Avaladas) / Total ventas × 100."),
         ("7. Ventas relacionadas en factura", "count(Ventas con Estado=Facturada, 'Valor facturado' >= 1000 y 'Venta No.' ∈ Totales). Filas duplicadas de Ventas se cuentan una sola vez."),
@@ -1881,7 +1959,7 @@ def generar_excel_bytes(resultados, periodo_etiqueta, periodo_inicio, periodo_fi
         ("Gráficas / Históricos", "Las gráficas usan los valores de la tabla CONSOLIDADO de cada periodo (en históricos se lee la sección 'CONSOLIDADO - TODAS LAS FASES'); las fases solo se usan para el desglose de participación por fase."),
         ("Agrupación", "Las gráficas permiten agrupar por Mes, Bimestre, Trimestre, Semestre o Año."),
         ("Orden de periodos", "Los periodos se muestran en orden cronológico ascendente (enero a diciembre, año por año)."),
-        ("Errores de tarifas", "Base única con todos los registros clasificados como 'tarifa diferente' o 'tarifas no aplican'."),
+        ("Errores de tarifas", "Base única con todos los registros clasificados como 'tarifa diferente', 'tarifas no aplican' o 'valor individual extraordinariamente alto'."),
     ]
     for i, (c1, c2) in enumerate(reglas, start=1):
         celda1 = ws4.cell(row=i, column=1, value=c1)
@@ -2180,6 +2258,13 @@ if uploaded_files:
             )
             df_err_f = df_err[df_err["Categoría de error"].isin(cat_sel)] if cat_sel else df_err
             st.caption(f"Registros: {len(df_err_f)}")
+            if "Considerado en resumen" in df_err_f.columns:
+                n_resc = int((df_err_f["Considerado en resumen"] == TXT_SUMADO_CON_VENTAS).sum())
+                if n_resc > 0:
+                    st.caption(
+                        f"{n_resc} registro(s) con valor >= $100 millones en Atenciones/Totales se sumaron en las tablas "
+                        f"usando el valor de Ventas (< $100 millones). Ver columna 'Considerado en resumen'."
+                    )
             st.dataframe(df_err_f, use_container_width=True)
             csv = df_err_f.to_csv(index=False).encode("utf-8")
             st.download_button("⬇️ Descargar errores de tarifas (CSV)", csv, "errores_tarifas.csv", "text/csv")
