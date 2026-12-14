@@ -718,7 +718,7 @@ def agrupar_consolidados(consolidados_por_periodo, agrupacion):
         if llave not in agrupado:
             agrupado[llave] = {
                 sede: {
-                    "revisadas": 0, "avaladas": 0, "total_ventas": 0,
+                    "revisadas": 0, "avaladas": 0, "avaladas_cubiertas": 0, "total_ventas": 0,
                     "dinero_interfaz": 0.0, "dinero_ventas": 0.0,
                     "ventas_relacionadas": 0, "dinero_facturado": 0.0,
                     "dinero_interfaz_fase_1": 0.0, "dinero_interfaz_fase_2": 0.0, "dinero_interfaz_fase_3": 0.0
@@ -1377,6 +1377,7 @@ def procesar_todo(files_data, periodo_manual=None):
             errores_ventas_consolidado[cod]["suma"] += errores_ventas[fase][cod]["suma"]
 
     porcentual_faltante_consolidado = {cod: 0.0 for cod in CODIGOS_SEDE}
+    avaladas_cubiertas_consolidado = {cod: 0 for cod in CODIGOS_SEDE}
     porcentual_impactado_consolidado = {cod: 0.0 for cod in CODIGOS_SEDE}
     porcentaje_errores_valor_consolidado = {cod: 0.0 for cod in CODIGOS_SEDE}
     porcentaje_errores_totales_consolidado = {cod: 0.0 for cod in CODIGOS_SEDE}
@@ -1396,10 +1397,16 @@ def procesar_todo(files_data, periodo_manual=None):
         cant_err_ava = errores_avaladas_consolidado[cod]["cantidad"]
 
         if total_ventas > 0:
-            faltante_calc = ((total_ventas - avaladas) / total_ventas) * 100.0
-            porcentual_faltante_consolidado[cod] = max(faltante_calc, 0.0)
-            impactado_calc = ((total_ventas - relacionadas) / total_ventas) * 100.0
-            porcentual_impactado_consolidado[cod] = max(impactado_calc, 0.0)
+            # El consolidado refleja el faltante de CADA fase: el exceso de avaladas (o de ventas
+            # relacionadas) en una fase NO compensa el faltante de otra. Se suma el faltante por fase
+            # (mínimo 0 en cada una) y se divide entre el total de ventas consolidado.
+            faltante_abs = sum(max(total_ventas_ce[f][cod] - conteos[f][cod]["avaladas"], 0) for f in FASES)
+            impactado_abs = sum(max(total_ventas_ce[f][cod] - ventas_relacionadas_factura[f][cod], 0) for f in FASES)
+            porcentual_faltante_consolidado[cod] = (faltante_abs / total_ventas) * 100.0
+            porcentual_impactado_consolidado[cod] = (impactado_abs / total_ventas) * 100.0
+            # Avaladas "cubiertas": avaladas de cada fase limitadas al total de ventas de esa fase
+            # (= total ventas - faltante). Es la base de las gráficas de cobertura.
+            avaladas_cubiertas_consolidado[cod] = total_ventas - faltante_abs
         if revisadas > 0:
             porcentaje_errores_revisadas_consolidado[cod] = (cant_err_rev / revisadas) * 100.0
         if avaladas > 0:
@@ -1490,6 +1497,7 @@ def procesar_todo(files_data, periodo_manual=None):
         consolidados_por_periodo[periodo_etiqueta] = {
             sede: {
                 "revisadas": conteos_consolidado[cod]["revisadas"], "avaladas": conteos_consolidado[cod]["avaladas"],
+                "avaladas_cubiertas": avaladas_cubiertas_consolidado[cod],
                 "total_ventas": total_ventas_ce_consolidado[cod], "dinero_interfaz": dinero_interfaz_consolidado[cod],
                 "dinero_ventas": dinero_ambulatorio_consolidado[cod], "ventas_relacionadas": ventas_relacionadas_factura_consolidado[cod],
                 "dinero_facturado": dinero_ventas_facturado_consolidado[cod],
@@ -1506,6 +1514,7 @@ def procesar_todo(files_data, periodo_manual=None):
             consolidado_vals = {m: None for m in MAPA_METRICAS_HIST.values()}
             suma_fases = {m: 0.0 for m in MAPA_METRICAS_HIST.values()}
             dinero_por_fase = {"Fase 1": 0.0, "Fase 2": 0.0, "Fase 3": 0.0}
+            por_fase = {m: {} for m in MAPA_METRICAS_HIST.values()}
 
             for concepto, valores in conceptos.items():
                 valor = valores.get(sede)
@@ -1526,15 +1535,26 @@ def procesar_todo(files_data, periodo_manual=None):
                     consolidado_vals[metrica] = (consolidado_vals[metrica] or 0.0) + num
                 elif prefijo in FASES:
                     suma_fases[metrica] += num
+                    por_fase[metrica][prefijo] = por_fase[metrica].get(prefijo, 0.0) + num
                     if metrica == "dinero_interfaz":
                         dinero_por_fase[prefijo] += num
 
             def _final(m):
                 return consolidado_vals[m] if consolidado_vals[m] is not None else suma_fases[m]
 
+            # Avaladas cubiertas: por fase se limitan al total de ventas de esa fase.
+            # Si la hoja histórica no trae las fases, se limita con los valores consolidados.
+            tot_por_fase = por_fase["total_ventas"]
+            ava_por_fase = por_fase["avaladas"]
+            if tot_por_fase:
+                cubiertas_hist = sum(min(ava_por_fase.get(f, 0.0), t) for f, t in tot_por_fase.items())
+            else:
+                cubiertas_hist = min(_final("avaladas"), _final("total_ventas"))
+
             data_periodo[sede] = {
                 "revisadas": _final("revisadas"),
                 "avaladas": _final("avaladas"),
+                "avaladas_cubiertas": cubiertas_hist,
                 "total_ventas": _final("total_ventas"),
                 "dinero_interfaz": _final("dinero_interfaz"),
                 "dinero_ventas": _final("dinero_ventas"),
@@ -1572,7 +1592,7 @@ def _firma_consolidados(consolidados_por_periodo):
         for sede in sorted(sedes.keys()):
             v = sedes[sede]
             partes.append(
-                f"{periodo}|{sede}|{v['revisadas']}|{v['avaladas']}|"
+                f"{periodo}|{sede}|{v['revisadas']}|{v['avaladas']}|{v.get('avaladas_cubiertas', 0)}|"
                 f"{v['total_ventas']}|{v['dinero_interfaz']}|{v['dinero_ventas']}|"
                 f"{v['ventas_relacionadas']}|{v['dinero_facturado']}|"
                 f"{v.get('dinero_interfaz_fase_1', 0)}|{v.get('dinero_interfaz_fase_2', 0)}|{v.get('dinero_interfaz_fase_3', 0)}"
@@ -1617,7 +1637,8 @@ def generar_grafica_cobertura(_consolidados_por_periodo, firma):
     datos = []
     for periodo, data_sedes in _consolidados_por_periodo.items():
         for sede, vals in data_sedes.items():
-            avaladas = vals["avaladas"]; total_ventas = vals["total_ventas"]
+            total_ventas = vals["total_ventas"]
+            avaladas = vals.get("avaladas_cubiertas", min(vals["avaladas"], total_ventas))
             cobertura = (avaladas / total_ventas * 100.0) if total_ventas > 0 else 0.0
             datos.append({"Periodo": periodo, "Sede": sede, "Cobertura": cobertura})
     df = pd.DataFrame(datos)
@@ -1630,7 +1651,7 @@ def generar_grafica_cobertura(_consolidados_por_periodo, firma):
         ax.bar_label(container, labels=[f"{v:.1f}%".replace(".", ",") if v > 0 else "" for v in container.datavalues], fontsize=8, rotation=90, padding=3, label_type="edge", fontweight="bold")
     ax.axhline(70, color="red", linestyle="--", label="Meta 70%")
     ax.set_ylim(0, max(df["Cobertura"].max() * 1.25, 120)) 
-    ax.set_title("Cobertura general de honorarios médicos (Avaladas / Total ventas)", pad=15)
+    ax.set_title("Cobertura general de honorarios médicos (Avaladas cubiertas por fase / Total ventas)", pad=15)
     ax.set_ylabel("Cobertura (%)"); ax.set_xlabel("Periodo")
     plt.xticks(rotation=45, ha="right")
     plt.legend(title="", bbox_to_anchor=(1.02, 1), loc="upper left", fontsize=9)
@@ -1753,7 +1774,7 @@ def generar_grafica_dinero_total(_consolidados_por_periodo, firma):
 def generar_grafica_cobertura_total(_consolidados_por_periodo, firma):
     datos = []
     for periodo, data_sedes in _consolidados_por_periodo.items():
-        avaladas_total = sum(vals["avaladas"] for vals in data_sedes.values())
+        avaladas_total = sum(vals.get("avaladas_cubiertas", min(vals["avaladas"], vals["total_ventas"])) for vals in data_sedes.values())
         total_ventas_total = sum(vals["total_ventas"] for vals in data_sedes.values())
         cobertura = (avaladas_total / total_ventas_total * 100.0) if total_ventas_total > 0 else 0.0
         datos.append({"Periodo": periodo, "Cobertura": cobertura})
@@ -1951,11 +1972,12 @@ def generar_excel_bytes(resultados, periodo_etiqueta, periodo_inicio, periodo_fi
         ("3. Dinero enviado por interfaz", "Σ 'Valor liquidado' válido (> 1000). Si la tarifa difiere del 'Valor facturado' de Ventas (cruce por No. venta + código de producto), se suma el valor de Ventas UNA sola vez por (venta, código). Los valores >= $100 millones solo suman si Ventas tiene un valor < $100 millones (se suma el de Ventas). Errores reportados aparte."),
         ("4. Total ventas", "count(Totales ∩ Ventas con 'tarifas' >= 1000, o tarifas >= $100 millones rescatadas con Ventas < $100 millones). Errores reportados aparte."),
         ("5. Dinero ventas", "Se toma el 'Valor facturado' de Ventas (o 'Valor Total' en el formato alterno), sumado UNA sola vez por (No. venta, primeros 6 dígitos de 'producto' en Totales = 'Código Producto' de Ventas). Si no hay coincidencia en Ventas se usa la 'tarifas (reliquidado)' de Totales. Si el valor de Ventas difiere de Totales se marca 'tarifa diferente'."),
-        ("6. Porcentual faltante (META 30%)", "(Total ventas − Avaladas) / Total ventas × 100."),
+        ("6. Porcentual faltante (META 30%)", "Por fase: (Total ventas − Avaladas) / Total ventas × 100 (mínimo 0). En el CONSOLIDADO: Σ por fase de max(Total ventas − Avaladas, 0) / Total ventas consolidado × 100; el exceso de avaladas en una fase no compensa el faltante de otra."),
         ("7. Ventas relacionadas en factura", "count(Ventas con Estado=Facturada, 'Valor facturado' >= 1000 y 'Venta No.' ∈ Totales). Filas duplicadas de Ventas se cuentan una sola vez."),
         ("8. Dinero ventas (Facturado)", "Σ 'Valor facturado' válido (>= 1000) con Estado=Facturada y 'Venta No.' ∈ Totales, sin duplicados."),
-        ("9. Porcentual impactado (META 0%)", "(Total ventas − Ventas relacionadas) / Total ventas × 100."),
-        ("Consolidado", "Suma de las 3 fases. Porcentajes recalculados."),
+        ("9. Porcentual impactado (META 0%)", "Por fase: (Total ventas − Ventas relacionadas) / Total ventas × 100 (mínimo 0). En el CONSOLIDADO: Σ por fase de max(Total ventas − Ventas relacionadas, 0) / Total ventas consolidado × 100."),
+        ("Consolidado", "Los conteos y valores son la suma de las 3 fases. Los porcentuales faltante e impactado se consolidan sumando el faltante de cada fase (mínimo 0 por fase) sobre el total de ventas consolidado."),
+        ("Cobertura (gráficas)", "Cobertura = Avaladas cubiertas / Total ventas, donde las avaladas de cada fase se limitan al total de ventas de esa fase. Equivale a 100% − faltante consolidado, por lo que nunca supera 100%."),
         ("Gráficas / Históricos", "Las gráficas usan los valores de la tabla CONSOLIDADO de cada periodo (en históricos se lee la sección 'CONSOLIDADO - TODAS LAS FASES'); las fases solo se usan para el desglose de participación por fase."),
         ("Agrupación", "Las gráficas permiten agrupar por Mes, Bimestre, Trimestre, Semestre o Año."),
         ("Orden de periodos", "Los periodos se muestran en orden cronológico ascendente (enero a diciembre, año por año)."),
@@ -2018,7 +2040,8 @@ def generar_excel_bytes(resultados, periodo_etiqueta, periodo_inicio, periodo_fi
         datos_g2 = []
         for periodo, data_sedes in consolidados_por_periodo.items():
             for sede, vals in data_sedes.items():
-                avaladas = vals["avaladas"]; total_ventas = vals["total_ventas"]
+                total_ventas = vals["total_ventas"]
+                avaladas = vals.get("avaladas_cubiertas", min(vals["avaladas"], total_ventas))
                 cobertura = (avaladas / total_ventas * 100.0) if total_ventas > 0 else 0.0
                 datos_g2.append({"Periodo": periodo, "Sede": sede, "Cobertura": cobertura})
         df_g2 = pd.DataFrame(datos_g2)
@@ -2032,7 +2055,7 @@ def generar_excel_bytes(resultados, periodo_etiqueta, periodo_inicio, periodo_fi
                 ax.bar_label(container, labels=[f"{v:.1f}%".replace(".", ",") if v > 0 else "" for v in container.datavalues], fontsize=8, rotation=90, padding=3, label_type="edge", fontweight="bold")
             ax.axhline(70, color="red", linestyle="--", label="Meta 70%")
             ax.set_ylim(0, max(df_g2["Cobertura"].max() * 1.25, 120))
-            ax.set_title("Cobertura general de honorarios médicos (Avaladas / Total ventas)", pad=15)
+            ax.set_title("Cobertura general de honorarios médicos (Avaladas cubiertas por fase / Total ventas)", pad=15)
             ax.set_ylabel("Cobertura (%)"); ax.set_xlabel("Periodo")
             plt.xticks(rotation=45, ha="right")
             plt.legend(title="", bbox_to_anchor=(1.02, 1), loc="upper left", fontsize=9)
@@ -2123,7 +2146,7 @@ def generar_excel_bytes(resultados, periodo_etiqueta, periodo_inicio, periodo_fi
 
         datos_g5 = []
         for periodo, data_sedes in consolidados_por_periodo.items():
-            avaladas_total = sum(vals["avaladas"] for vals in data_sedes.values())
+            avaladas_total = sum(vals.get("avaladas_cubiertas", min(vals["avaladas"], vals["total_ventas"])) for vals in data_sedes.values())
             total_ventas_total = sum(vals["total_ventas"] for vals in data_sedes.values())
             cobertura = (avaladas_total / total_ventas_total * 100.0) if total_ventas_total > 0 else 0.0
             datos_g5.append({"Periodo": periodo, "Cobertura": cobertura})
@@ -2190,7 +2213,7 @@ if uploaded_files:
 
     with tabs[1]:
         st.markdown("### Análisis histórico comparativo entre periodos")
-        st.caption("Los gráficos usan los valores de la tabla CONSOLIDADO de cada periodo, en orden cronológico.")
+        st.caption("Los gráficos usan los valores de la tabla CONSOLIDADO de cada periodo, en orden cronológico. La cobertura limita las avaladas de cada fase al total de ventas de esa fase (cobertura = 100% − faltante consolidado).")
         consolidados = _ordenar_llaves_cronologicamente(resultados["consolidados_por_periodo"])
         if not consolidados:
             st.info("No hay datos históricos suficientes para generar el análisis.")
