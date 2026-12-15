@@ -2394,7 +2394,7 @@ if uploaded_files:
         st.markdown("### CONSOLIDADO - TODAS LAS FASES")
         st.dataframe(resultados["tabla_consolidada"], use_container_width=True)
 
-    # --------------------------------------------------------
+        # --------------------------------------------------------
     # PESTAÑA 2: ANÁLISIS HISTÓRICO (original + ajustes 1, 2 y 3)
     # --------------------------------------------------------
     with tabs[1]:
@@ -2454,7 +2454,7 @@ if uploaded_files:
             img = generar_grafica_participacion_sede_total(consolidados_agrup, firma)
             if img: st.image(img, use_column_width=True)
 
-            # >>> AJUSTE 2: Gráfico de líneas de dinero
+            # >>> AJUSTE 2: Gráfico de líneas de dinero + tabla comparativa DEBAJO
             periodos_lista = resultados.get("periodos_lista", [])
             if periodos_lista:
                 st.markdown("---")
@@ -2468,6 +2468,12 @@ if uploaded_files:
                 )
                 if img_lin_din: st.image(img_lin_din, use_column_width=True)
 
+                st.markdown("##### Tabla comparativa de dinero por periodo (todas las sedes)")
+                st.dataframe(resultados["tabla_comparativa_dinero"], use_container_width=True)
+                st.caption("Fila 1: suma de 'Dinero enviado por interfaz' del consolidado de todas las sedes. Fila 2: suma de 'Dinero ventas' del consolidado de todas las sedes (dinero que se debió enviar).")
+
+                # >>> AJUSTE 3: Gráfico de líneas de cantidades + tabla comparativa DEBAJO
+                st.markdown("---")
                 st.markdown("#### Gráfico 9 — Comparativa de cantidades (revisadas vs. total ventas)")
                 img_lin_cant = generar_grafica_lineas_cantidades(
                     periodos_lista,
@@ -2478,7 +2484,11 @@ if uploaded_files:
                 )
                 if img_lin_cant: st.image(img_lin_cant, use_column_width=True)
 
-            # >>> AJUSTE 1: Tablas de promedio
+                st.markdown("##### Tabla comparativa de cantidades por periodo (todas las sedes)")
+                st.dataframe(resultados["tabla_comparativa_cantidades"], use_container_width=True)
+                st.caption("Filas: 'Revisadas por analistas' (cantidad enviada por interfaz), 'Total ventas' (cantidad que se debió enviar) y 'Avaladas subgerencia médica'.")
+
+            # >>> AJUSTE 1: Tablas de promedio (al final, sin cambios)
             tablas_promedio = resultados.get("tablas_promedio", {})
             if tablas_promedio:
                 st.markdown("---")
@@ -2491,17 +2501,6 @@ if uploaded_files:
                 if "Consolidado" in tablas_promedio:
                     st.markdown("#### CONSOLIDADO — Promedio")
                     st.dataframe(tablas_promedio["Consolidado"], use_container_width=True)
-
-            # >>> AJUSTE 2 y 3: Tablas comparativas
-            if periodos_lista:
-                st.markdown("---")
-                st.markdown("### 💰 COMPARATIVA DE DINERO POR PERIODO (TODAS LAS SEDES)")
-                st.dataframe(resultados["tabla_comparativa_dinero"], use_container_width=True)
-                st.caption("Fila 1: suma de 'Dinero enviado por interfaz' del consolidado de todas las sedes. Fila 2: suma de 'Dinero ventas' del consolidado de todas las sedes (dinero que se debió enviar).")
-
-                st.markdown("### 🔢 COMPARATIVA DE CANTIDADES POR PERIODO (TODAS LAS SEDES)")
-                st.dataframe(resultados["tabla_comparativa_cantidades"], use_container_width=True)
-                st.caption("Filas: 'Revisadas por analistas' (cantidad enviada por interfaz), 'Total ventas' (cantidad que se debió enviar) y 'Avaladas subgerencia médica'.")
 
     # --------------------------------------------------------
     # PESTAÑA 3: ERRORES DE TARIFAS (idéntica al original)
