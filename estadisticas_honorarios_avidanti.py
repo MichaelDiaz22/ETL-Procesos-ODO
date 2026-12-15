@@ -1720,6 +1720,7 @@ def generar_grafica_participacion_fase_general(_consolidados_por_periodo, firma)
     if df.empty: return None
 
     df["Periodo"] = pd.Categorical(df["Periodo"], categories=_periodos_ordenados(df["Periodo"]), ordered=True)
+
     cols_fases = ["Fase 1 - Ambulatorio", "Fase 2 - Hospitalario", "Fase 3 - Quirúrgico"]
     df = df.set_index(["Periodo", "Sede"])
     totales = df[cols_fases].sum(axis=1)
@@ -1731,6 +1732,7 @@ def generar_grafica_participacion_fase_general(_consolidados_por_periodo, firma)
     fig, ax = plt.subplots(figsize=(18, max(8, len(df_pct) * 0.32)))
     df_pct.plot(kind="barh", stacked=True, ax=ax,
                 color=["#305496", "#D1615D", "#85C17E"], width=0.8)
+    # En barras horizontales el primer elemento queda abajo: se invierte para leer de arriba (enero) hacia abajo.
     ax.invert_yaxis()
     for container in ax.containers:
         vals = [v.get_width() for v in container]
@@ -1742,6 +1744,7 @@ def generar_grafica_participacion_fase_general(_consolidados_por_periodo, firma)
     ax.legend(title="Fase", bbox_to_anchor=(1.02, 1), loc="upper left", fontsize=9)
     ax.tick_params(axis="y", labelsize=8)
     plt.tight_layout(); plt.subplots_adjust(right=0.85)
+
     buf = io.BytesIO(); fig.savefig(buf, format="png", bbox_inches="tight", dpi=120); plt.close(fig)
     return buf.getvalue()
 
