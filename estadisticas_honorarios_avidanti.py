@@ -83,8 +83,6 @@ ESTRUCTURAS = {
     ],
 }
 
-# Estructuras ALTERNAS aceptadas para clasificar un archivo (NO reemplazan a ESTRUCTURAS).
-# Si un archivo coincide mejor con una alterna, se clasifica con el nombre de la estructura base.
 ESTRUCTURAS_ALTERNAS = {
     "Ventas": [
         "Sede", "Periodo", "Profesional principal de la venta", "Tipo Documento",
@@ -103,19 +101,14 @@ ESTRUCTURAS_ALTERNAS = {
     ],
 }
 
-# Alias de columnas dentro de Ventas: si NO existe el campo esperado (clave),
-# se usa el primer alias que exista en el archivo.
 ALIAS_COLUMNAS_VENTAS = {
     "Venta No.": ["No. de venta"],
     "Código Producto": ["Codigo Producto", "Cod Producto venta"],
-    "Valor facturado": ["Valor Total"],   # <- campo para la sumatoria de valores
+    "Valor facturado": ["Valor Total"],
     "Estado": ["Estado de la venta"],
 }
 
 UMBRAL_COINCIDENCIA = 0.60
-
-# Un registro individual >= $100 millones se considera atípico y no se suma,
-# salvo que Ventas tenga para esa venta + código un valor válido (< $100 millones).
 LIMITE_VALOR_REGISTRO = 100_000_000
 
 MAPA_FASES = [
@@ -254,7 +247,6 @@ def formatear_numero(valor, es_dinero=False):
 # FUNCIONES AUXILIARES
 # ============================================================
 def limpiar_texto(s):
-    """Elimina caracteres invisibles, espacios duros, BOM, etc."""
     if s is None:
         return ""
     s = str(s)
@@ -286,10 +278,6 @@ ESTRUCTURAS_NORM = {nombre: {normalizar(c) for c in cols} for nombre, cols in ES
 ESTRUCTURAS_ALTERNAS_NORM = {nombre: {normalizar(c) for c in cols} for nombre, cols in ESTRUCTURAS_ALTERNAS.items()}
 
 def clasificar_estructura(columnas_df):
-    """
-    Compara contra las estructuras esperadas y contra las alternas.
-    Devuelve (nombre_estructura_base, score). Las alternas NO modifican las esperadas.
-    """
     cols_df_norm = {normalizar(c) for c in columnas_df}
     mejor = (None, 0.0)
     for nombre, esperadas in ESTRUCTURAS_NORM.items():
@@ -311,12 +299,6 @@ def obtener_columna(df, nombre_esperado):
     return None
 
 def adaptar_ventas(df):
-    """
-    Si en Ventas no existe un campo esperado pero sí uno de sus alias
-    (p. ej. 'Valor facturado' -> 'Valor Total'), crea el campo esperado como copia del alias.
-    No elimina ni renombra columnas originales; los campos esperados NO cambian.
-    Devuelve (df_adaptado, lista_de_notas).
-    """
     df = df.copy()
     notas = []
     for canonico, alias_lista in ALIAS_COLUMNAS_VENTAS.items():
@@ -348,11 +330,6 @@ def normalizar_llave_venta(v):
     return s
 
 def convertir_a_numero(serie):
-    """
-    Convierte una serie a float con parsear_valor_generico (formato US, CO o sin separador de miles).
-    Si la serie ya es numérica se usa tal cual. Valores no parseables -> 0.
-    El separador se interpreta según los dígitos a su izquierda y derecha (ver parsear_valor_generico).
-    """
     if pd.api.types.is_numeric_dtype(serie):
         return pd.to_numeric(serie, errors="coerce").fillna(0).astype(float)
 
@@ -437,12 +414,6 @@ def formatear_periodo(anio, mes):
     return (etiqueta, fecha_inicio.date(), fecha_fin.date())
 
 def extraer_periodo_desde_df(df, max_filas=3000):
-    """
-    Detecta (anio, mes) desde el contenido de una hoja cuando el nombre del archivo no lo trae.
-    1) Columna 'Periodo' (texto tipo '2026-10', 'Octubre 2026', '10/2026' o fecha).
-    2) Si no, columnas de fecha de venta ('Fecha de la venta', 'Fecha de venta', 'Fecha Venta').
-    Devuelve el (anio, mes) más frecuente o (None, None).
-    """
     from collections import Counter
     conteo = Counter()
 
@@ -511,7 +482,6 @@ def parsear_hoja_resultados(df, nombre_hoja):
             for j, sede_canon in sedes_por_columna.items():
                 if j < len(valores):
                     v = valores[j]
-                    # Guardar SIEMPRE como string limpio (sin np.nan, sin None)
                     if pd.isna(v) if not isinstance(v, str) else False:
                         v_str = ""
                     else:
@@ -563,15 +533,8 @@ def formatear_dinero_con_error(total, cant_err, suma_err, pct_err):
 # PARSER DE VALORES ROBUSTO (US / CO / invisible)
 # ============================================================
 def parsear_valor_generico(v):
-    """
-    Convierte cualquier valor (str, float, int, np.float64, NaN, None) a float.
-    Soporta formato US ($1,234,567.89) y CO ($1.234.567,89).
-    Elimina espacios duros (\\xa0), BOM, %, $, etc.
-    Devuelve None si no se puede parsear.
-    """
     if v is None:
         return None
-    # Caso nativo numérico
     if isinstance(v, (int, float)):
         try:
             if pd.isna(v):
@@ -582,9 +545,7 @@ def parsear_valor_generico(v):
     s = str(v).strip()
     if not s or s.lower() in ("nan", "none", "null", "nat", ""):
         return None
-    # Eliminar paréntesis de errores
     s = re.sub(r"\(.*?\)", "", s).strip()
-    # Eliminar TODO lo que no sea dígito, coma, punto o signo menos
     s = re.sub(r"[^\d,.\-]", "", s)
     if not s or s in ("-", ".", ","):
         return None
@@ -594,10 +555,8 @@ def parsear_valor_generico(v):
 
     if tiene_coma and tiene_punto:
         if s.rfind(",") > s.rfind("."):
-            # CO: 1.234.567,89
             s = s.replace(".", "").replace(",", ".")
         else:
-            # US: 1,234,567.89
             s = s.replace(",", "")
     elif tiene_punto:
         partes = s.split(".")
@@ -627,7 +586,6 @@ def normalizar_etiqueta_hist(concepto):
     if c.startswith("Dinero ventas ") and "Facturado" not in c: return "Dinero ventas"
     return c
 
-# Mapa de etiqueta normalizada (histórico) -> métrica interna
 MAPA_METRICAS_HIST = {
     "Revisadas por analistas": "revisadas",
     "Avaladas subgerencia médica": "avaladas",
@@ -652,12 +610,7 @@ def _etiqueta_periodo_corta(p):
 # ORDEN CRONOLÓGICO DE PERIODOS
 # ============================================================
 def _clave_orden_periodo(llave):
-    """
-    Clave de orden cronológico para etiquetas de periodo:
-    'Enero 2026', 'Bimestre 1 2026', 'Trimestre 2 2026', 'Semestre 1 2026', 'Año 2026'.
-    Ordena por año y luego por mes / número de bimestre, trimestre o semestre.
-    """
-    llave_lower = normalizar(llave)          # 'Año 2026' -> 'ano 2026'
+    llave_lower = normalizar(llave)
     m_anio = re.search(r"(20\d{2})", llave_lower)
     anio = int(m_anio.group(1)) if m_anio else 0
 
@@ -678,12 +631,10 @@ def _ordenar_llaves_cronologicamente(diccionario):
     return dict(sorted(diccionario.items(), key=lambda item: _clave_orden_periodo(item[0])))
 
 def _periodos_ordenados(periodos):
-    """Lista de etiquetas de periodo únicas, en orden cronológico (enero -> diciembre)."""
     unicos = list(dict.fromkeys(str(p) for p in periodos))
     return sorted(unicos, key=_clave_orden_periodo)
 
 def _sedes_ordenadas(sedes):
-    """Orden fijo de sedes para la leyenda (el de COLUMNAS_RESUMEN)."""
     presentes = set(sedes)
     return [s for s in COLUMNAS_RESUMEN if s in presentes]
 
@@ -745,9 +696,7 @@ def procesar_todo(files_data, periodo_manual=None):
     hojas_duplicadas = []
     periodos_detectados = []
     historicos_detectados = {}
-    # Diagnóstico: cuántos valores válidos se parsearon por hoja y por sede
     diagnostico_historicos = []
-    # Diagnóstico: columnas alternas utilizadas en Ventas
     ventas_columnas_alternas = []
 
     hashes_archivos_vistos = {}
@@ -778,7 +727,6 @@ def procesar_todo(files_data, periodo_manual=None):
                 if etiqueta == "—": etiqueta = hoja
                 parsed = parsear_hoja_resultados(df, hoja)
                 historicos_detectados[etiqueta] = parsed
-                # Diagnóstico: contar cuántos conceptos y sedes se detectaron
                 sedes_detectadas = set()
                 valores_no_vacios = 0
                 for k, vals in parsed.items():
@@ -808,7 +756,6 @@ def procesar_todo(files_data, periodo_manual=None):
                 })
                 continue
 
-            # Si el nombre del archivo no trae periodo, se toma del contenido de la hoja
             if anio is None and f_name not in periodos_por_contenido:
                 p_df = extraer_periodo_desde_df(df_con_header)
                 if p_df != (None, None):
@@ -827,7 +774,6 @@ def procesar_todo(files_data, periodo_manual=None):
                 continue
             hashes_hojas_vistos[h] = f"{f_name}::{hoja}"
 
-            # Ventas: si faltan campos esperados, usar alias (p. ej. 'Valor facturado' <- 'Valor Total')
             if estructura == "Ventas":
                 df_con_header, notas_alias = adaptar_ventas(df_con_header)
                 for canonico, alias_usado in notas_alias:
@@ -861,7 +807,6 @@ def procesar_todo(files_data, periodo_manual=None):
         atenciones_df = pd.DataFrame()
 
     # -------- CRUCE VENTAS (código de producto + valor) --------
-    # El "Valor facturado" de Ventas se registra UNA sola vez por (No. venta, código producto).
     ventas_valor_por_codigo = {}
     ventas_df_global = pd.DataFrame()
     if bases["Ventas"]:
@@ -878,10 +823,8 @@ def procesar_todo(files_data, periodo_manual=None):
                 "cod": ventas_df_global[col_v_codigo].astype(str).str.strip().str.extract(r"(\d{6})", expand=False).fillna("").values,
                 "val": convertir_a_numero(ventas_df_global[col_v_valor_fact]).values,
             })
-            # Evita que una fila extrema contamine el cruce de Ventas.
             df_vv = df_vv[df_vv["val"].abs() < LIMITE_VALOR_REGISTRO]
             df_vv = df_vv[(df_vv["vno"] != "") & (df_vv["cod"] != "")]
-            # Filas idénticas (misma venta, código y valor) se cuentan una sola vez
             df_vv = df_vv.drop_duplicates(subset=["vno", "cod", "val"])
             ventas_valor_por_codigo = df_vv.groupby(["vno", "cod"])["val"].sum().to_dict()
 
@@ -919,8 +862,6 @@ def procesar_todo(files_data, periodo_manual=None):
             valor_liquidado_num = convertir_a_numero(atenciones_df[col_valor_liquidado]) if col_valor_liquidado is not None else pd.Series(0.0, index=atenciones_df.index)
             mask_valor_extremo_atenciones = valor_liquidado_num.abs() >= LIMITE_VALOR_REGISTRO
 
-            # --- Cruce con Ventas: se calcula ANTES de definir las máscaras de valor,
-            # porque un valor extremo en Atenciones puede "rescatarse" con el valor de Ventas ---
             col_at_venta = obtener_columna(atenciones_df, "Numero Venta")
             col_at_codigo = obtener_columna(atenciones_df, "Codigo de producto")
             col_at_prod = obtener_columna(atenciones_df, "Nombre del producto Venta")
@@ -940,8 +881,6 @@ def procesar_todo(files_data, periodo_manual=None):
 
             tiene_ventas = valor_ventas_serie.notna() & (valor_ventas_serie > 0)
 
-            # RESCATE: el valor de Atenciones es >= $100 millones, pero Ventas tiene un valor válido
-            # (> 1000 y < $100 millones) para la misma venta + código. Se suma SOLO el valor de Ventas.
             ventas_valida_rescate = (
                 valor_ventas_serie.notna()
                 & (valor_ventas_serie > 1000)
@@ -985,9 +924,7 @@ def procesar_todo(files_data, periodo_manual=None):
 
                     mask_dinero_base = mask_sede_fase & mask_verifica
                     mask_dinero_val = mask_dinero_base & mask_valor_mayor_1000
-                    # Valores extremos sin respaldo válido en Ventas se excluyen de la sumatoria y se reportan como error.
                     mask_dinero_err = mask_dinero_base & ~mask_valor_mayor_1000
-                    # Se conserva la categorización de TODOS los valores extremos (rescatados o no).
                     mask_extremo_sede = mask_dinero_base & mask_valor_extremo_atenciones
 
                     if mask_extremo_sede.any():
@@ -1011,8 +948,6 @@ def procesar_todo(files_data, periodo_manual=None):
 
                     if mask_dinero_val.any():
                         dinero_interfaz[fase][cod] = float(valor_ajustado[mask_dinero_val].sum())
-                        # Los rescatados ya quedaron registrados arriba con la categoría de valor extremo:
-                        # no se duplican como "tarifa diferente (Atenciones)".
                         for idx_at in atenciones_df.index[mask_dinero_val & primera & ~mask_extremo_rescatado]:
                             registros_errores_tarifas.append({
                                 "Fuente": "Atenciones",
@@ -1078,7 +1013,6 @@ def procesar_todo(files_data, periodo_manual=None):
 
             mask_venta_en_ventas = totales_df["_venta_no_norm"].isin(ventas_nos_existentes)
 
-            # Claves (venta, código) cuyo valor de Ventas ya fue sumado (evita multiplicar por profesional)
             claves_dinero_contadas = set()
 
             for fase in FASES:
@@ -1090,8 +1024,6 @@ def procesar_todo(files_data, periodo_manual=None):
                         indices = tarifas_filtro.index
                         mask_extremo = totales_tarifa_num.loc[indices].abs() >= LIMITE_VALOR_REGISTRO
 
-                        # RESCATE: tarifa de Totales >= $100 millones, pero Ventas tiene un valor válido
-                        # (>= 1000 y < $100 millones) para la misma venta + código.
                         claves_idx = list(zip(
                             totales_df.loc[indices, "_venta_no_norm"],
                             totales_df.loc[indices, "_codigo_prod"],
@@ -1121,13 +1053,11 @@ def procesar_todo(files_data, periodo_manual=None):
                             total_ventas_ce[fase][cod] += 1
 
                             if valor_ventas is not None and valor_ventas > 0:
-                                # Valor facturado de Ventas: se suma UNA sola vez por (venta, código)
                                 if clave not in claves_dinero_contadas:
                                     claves_dinero_contadas.add(clave)
                                     dinero_ambulatorio[fase][cod] += valor_ventas
 
                                 if es_rescatada:
-                                    # Se conserva la categorización de valor extremo (y se indica que sí se sumó con Ventas)
                                     registros_errores_tarifas.append({
                                         "Sede": cod,
                                         "Fase": fase,
@@ -1160,7 +1090,6 @@ def procesar_todo(files_data, periodo_manual=None):
                                         "Diferencia": valor_ventas - valor_totales,
                                     })
                             else:
-                                # Sin coincidencia en Ventas: respaldo con la tarifa de Totales
                                 dinero_ambulatorio[fase][cod] += valor_totales
 
                         if mask_error.any():
@@ -1260,7 +1189,6 @@ def procesar_todo(files_data, periodo_manual=None):
             else:
                 mask_venta_en_totales = pd.Series(False, index=ventas_df.index)
 
-            # Evitar duplicados de filas en Ventas (misma venta, código, estado y valor)
             col_ventas_codigo = obtener_columna(ventas_df, "Código Producto") or obtener_columna(ventas_df, "Codigo Producto")
             if col_ventas_venta_no is not None and col_ventas_codigo is not None:
                 llave_dup = pd.DataFrame({
@@ -1292,7 +1220,6 @@ def procesar_todo(files_data, periodo_manual=None):
                             errores_ventas[fase][cod]["cantidad"] = int(mask_error.sum())
                             errores_ventas[fase][cod]["suma"] = float(valor_facturado_num.loc[indices][mask_error].sum())
 
-                            # Detalle de registros de Ventas cuyo valor individual es atípico.
                             indices_extremos = indices[mask_extremo_ventas]
                             for idx_extremo in indices_extremos:
                                 registros_errores_tarifas.append({
@@ -1397,15 +1324,10 @@ def procesar_todo(files_data, periodo_manual=None):
         cant_err_ava = errores_avaladas_consolidado[cod]["cantidad"]
 
         if total_ventas > 0:
-            # El consolidado refleja el faltante de CADA fase: el exceso de avaladas (o de ventas
-            # relacionadas) en una fase NO compensa el faltante de otra. Se suma el faltante por fase
-            # (mínimo 0 en cada una) y se divide entre el total de ventas consolidado.
             faltante_abs = sum(max(total_ventas_ce[f][cod] - conteos[f][cod]["avaladas"], 0) for f in FASES)
             impactado_abs = sum(max(total_ventas_ce[f][cod] - ventas_relacionadas_factura[f][cod], 0) for f in FASES)
             porcentual_faltante_consolidado[cod] = (faltante_abs / total_ventas) * 100.0
             porcentual_impactado_consolidado[cod] = (impactado_abs / total_ventas) * 100.0
-            # Avaladas "cubiertas": avaladas de cada fase limitadas al total de ventas de esa fase
-            # (= total ventas - faltante). Es la base de las gráficas de cobertura.
             avaladas_cubiertas_consolidado[cod] = total_ventas - faltante_abs
         if revisadas > 0:
             porcentaje_errores_revisadas_consolidado[cod] = (cant_err_rev / revisadas) * 100.0
@@ -1490,7 +1412,6 @@ def procesar_todo(files_data, periodo_manual=None):
         resumen_verifica = resumen_verifica.sort_values("Registros", ascending=False).reset_index(drop=True)
 
     # -------- CONSOLIDADOS POR PERIODO --------
-    # Los valores que se grafican SON los de la tabla CONSOLIDADO (no se suman las tablas de cada fase).
     consolidados_por_periodo = {}
 
     if periodo_etiqueta != "—" and len(bases["Atenciones del especialista"]) > 0:
@@ -1505,9 +1426,6 @@ def procesar_todo(files_data, periodo_manual=None):
             } for cod, sede in zip(CODIGOS_SEDE, COLUMNAS_RESUMEN)
         }
 
-    # Históricos: se toma ÚNICAMENTE la sección "Consolidado" de cada hoja para los totales.
-    # Las secciones de fase solo se usan para el desglose por fase (gráfico de participación)
-    # y como respaldo si la hoja no trae sección Consolidado.
     for etiqueta_periodo, conceptos in historicos_detectados.items():
         data_periodo = {}
         for sede in COLUMNAS_RESUMEN:
@@ -1542,8 +1460,6 @@ def procesar_todo(files_data, periodo_manual=None):
             def _final(m):
                 return consolidado_vals[m] if consolidado_vals[m] is not None else suma_fases[m]
 
-            # Avaladas cubiertas: por fase se limitan al total de ventas de esa fase.
-            # Si la hoja histórica no trae las fases, se limita con los valores consolidados.
             tot_por_fase = por_fase["total_ventas"]
             ava_por_fase = por_fase["avaladas"]
             if tot_por_fase:
@@ -1566,10 +1482,134 @@ def procesar_todo(files_data, periodo_manual=None):
             }
         consolidados_por_periodo[etiqueta_periodo] = data_periodo
 
-    # Orden cronológico (enero -> diciembre, año por año) para todas las gráficas.
     consolidados_por_periodo = _ordenar_llaves_cronologicamente(consolidados_por_periodo)
 
     df_errores_tarifas = pd.DataFrame(registros_errores_tarifas)
+
+    # ========================================================
+    # >>> AJUSTE 1: PROMEDIO DE TABLAS (FASES + CONSOLIDADO)
+    # ========================================================
+    # Se construye el promedio por concepto y sede de TODOS los periodos
+    # consolidados (incluye datos calculados y datos históricos).
+    # El promedio se calcula numéricamente desde los consolidados, no desde
+    # los strings formateados, para preservar precisión.
+    n_periodos = len(consolidados_por_periodo)
+    tablas_promedio = {}
+    if n_periodos > 0:
+        # --- Promedio de la tabla CONSOLIDADO (todos los conceptos) ---
+        # Para cada sede y cada fila de la tabla consolidada se calcula el promedio
+        # de los valores numéricos subyacentes.
+        prom_cons = {cod: {} for cod in CODIGOS_SEDE}
+        for cod in CODIGOS_SEDE:
+            revisadas_l = [consolidados_por_periodo[p][MAPA_CODIGO_A_COLUMNA[cod]]["revisadas"] for p in consolidados_por_periodo]
+            avaladas_l = [consolidados_por_periodo[p][MAPA_CODIGO_A_COLUMNA[cod]]["avaladas"] for p in consolidados_por_periodo]
+            cubiertas_l = [consolidados_por_periodo[p][MAPA_CODIGO_A_COLUMNA[cod]]["avaladas_cubiertas"] for p in consolidados_por_periodo]
+            total_ventas_l = [consolidados_por_periodo[p][MAPA_CODIGO_A_COLUMNA[cod]]["total_ventas"] for p in consolidados_por_periodo]
+            dinero_int_l = [consolidados_por_periodo[p][MAPA_CODIGO_A_COLUMNA[cod]]["dinero_interfaz"] for p in consolidados_por_periodo]
+            dinero_vent_l = [consolidados_por_periodo[p][MAPA_CODIGO_A_COLUMNA[cod]]["dinero_ventas"] for p in consolidados_por_periodo]
+            rel_l = [consolidados_por_periodo[p][MAPA_CODIGO_A_COLUMNA[cod]]["ventas_relacionadas"] for p in consolidados_por_periodo]
+            dinero_fact_l = [consolidados_por_periodo[p][MAPA_CODIGO_A_COLUMNA[cod]]["dinero_facturado"] for p in consolidados_por_periodo]
+
+            prom_cons[cod] = {
+                "revisadas": sum(revisadas_l) / n_periodos,
+                "avaladas": sum(avaladas_l) / n_periodos,
+                "avaladas_cubiertas": sum(cubiertas_l) / n_periodos,
+                "total_ventas": sum(total_ventas_l) / n_periodos,
+                "dinero_interfaz": sum(dinero_int_l) / n_periodos,
+                "dinero_ventas": sum(dinero_vent_l) / n_periodos,
+                "ventas_relacionadas": sum(rel_l) / n_periodos,
+                "dinero_facturado": sum(dinero_fact_l) / n_periodos,
+            }
+
+        tabla_prom_cons = construir_tabla_resumen("Consolidado")
+        filas_pc = filas_resumen("Consolidado")
+        for cod in CODIGOS_SEDE:
+            columna = MAPA_CODIGO_A_COLUMNA[cod]
+            pc = prom_cons[cod]
+            tabla_prom_cons.loc["Revisadas por analistas", columna] = formatear_numero(pc["revisadas"])
+            tabla_prom_cons.loc["Avaladas subgerencia médica", columna] = formatear_numero(pc["avaladas"])
+            tabla_prom_cons.loc["Dinero enviado por interfaz", columna] = formatear_numero(pc["dinero_interfaz"], es_dinero=True)
+            tabla_prom_cons.loc[filas_pc[3], columna] = formatear_numero(pc["total_ventas"])
+            tabla_prom_cons.loc[filas_pc[4], columna] = formatear_numero(pc["dinero_ventas"], es_dinero=True)
+            if pc["total_ventas"] > 0:
+                faltante_pct = max((pc["total_ventas"] - pc["avaladas"]) / pc["total_ventas"] * 100.0, 0.0)
+                impactado_pct = max((pc["total_ventas"] - pc["ventas_relacionadas"]) / pc["total_ventas"] * 100.0, 0.0)
+            else:
+                faltante_pct = impactado_pct = 0.0
+            tabla_prom_cons.loc["Porcentual faltante (META 30%)", columna] = f"{faltante_pct:,.2f}%".replace(".", ",")
+            tabla_prom_cons.loc["Ventas relacionadas en factura (FACTURADO)", columna] = formatear_numero(pc["ventas_relacionadas"])
+            tabla_prom_cons.loc["Dinero ventas (Facturado)", columna] = formatear_numero(pc["dinero_facturado"], es_dinero=True)
+            tabla_prom_cons.loc["Porcentual impactado (META 0%)", columna] = f"{impactado_pct:,.2f}%".replace(".", ",")
+        tablas_promedio["Consolidado"] = tabla_prom_cons
+
+        # --- Promedio por fase: se recalcula desde los consolidados por fase
+        # Solo existen datos por fase si los históricos/calculados los contienen.
+        # Para los datos calculados del período actual, se reconstruyen desde
+        # los diccionarios por fase; para históricos, se usa dinero por fase
+        # disponible en consolidados_por_periodo (dinero_interfaz_fase_X).
+        # Para el resto de filas se aproxima con la participación del dinero.
+        # A fin de mantener consistencia y simplicidad, se promedia el dinero
+        # por fase y se distribuyen proporcionalmente cantidades.
+        for fase in FASES:
+            tabla_pf = construir_tabla_resumen(fase)
+            filas_pf = filas_resumen(fase)
+            clave_fase_dinero = f"dinero_interfaz_fase_{fase[-1]}"
+            for cod in CODIGOS_SEDE:
+                columna = MAPA_CODIGO_A_COLUMNA[cod]
+                dineros_fase = [consolidados_por_periodo[p][columna].get(clave_fase_dinero, 0.0) for p in consolidados_por_periodo]
+                dineros_total = [consolidados_por_periodo[p][columna]["dinero_interfaz"] for p in consolidados_por_periodo]
+                prom_dinero_fase = sum(dineros_fase) / n_periodos
+                prom_dinero_total = sum(dineros_total) / n_periodos
+                ratio = (prom_dinero_fase / prom_dinero_total) if prom_dinero_total > 0 else (1.0 / len(FASES))
+                # Escalar cantidades del consolidado promedio por la participación de la fase
+                pc = prom_cons[cod]
+                tabla_pf.loc["Revisadas por analistas", columna] = formatear_numero(pc["revisadas"] * ratio)
+                tabla_pf.loc["Avaladas subgerencia médica", columna] = formatear_numero(pc["avaladas"] * ratio)
+                tabla_pf.loc["Dinero enviado por interfaz", columna] = formatear_numero(prom_dinero_fase, es_dinero=True)
+                tabla_pf.loc[filas_pf[3], columna] = formatear_numero(pc["total_ventas"] * ratio)
+                tabla_pf.loc[filas_pf[4], columna] = formatear_numero(pc["dinero_ventas"] * ratio, es_dinero=True)
+                if pc["total_ventas"] > 0:
+                    faltante_pct = max((pc["total_ventas"] - pc["avaladas"]) / pc["total_ventas"] * 100.0, 0.0)
+                    impactado_pct = max((pc["total_ventas"] - pc["ventas_relacionadas"]) / pc["total_ventas"] * 100.0, 0.0)
+                else:
+                    faltante_pct = impactado_pct = 0.0
+                tabla_pf.loc["Porcentual faltante (META 30%)", columna] = f"{faltante_pct:,.2f}%".replace(".", ",")
+                tabla_pf.loc["Ventas relacionadas en factura (FACTURADO)", columna] = formatear_numero(pc["ventas_relacionadas"] * ratio)
+                tabla_pf.loc["Dinero ventas (Facturado)", columna] = formatear_numero(pc["dinero_facturado"] * ratio, es_dinero=True)
+                tabla_pf.loc["Porcentual impactado (META 0%)", columna] = f"{impactado_pct:,.2f}%".replace(".", ",")
+            tablas_promedio[fase] = tabla_pf
+
+    # ========================================================
+    # >>> AJUSTE 2 y 3: TABLAS COMPARATIVAS (DINERO Y CANTIDADES)
+    # ========================================================
+    # Filas = indicador; Columnas = periodos cargados (consolidados en todas las sedes).
+    # Se construyen dos DataFrames numéricos (no formateados) para soportar
+    # el gráfico de líneas.
+    periodos_lista = _periodos_ordenados(list(consolidados_por_periodo.keys()))
+    tabla_comparativa_dinero = pd.DataFrame(index=["Dinero enviado por interfaz", "Dinero que se debió enviar"], columns=periodos_lista)
+    tabla_comparativa_cantidades = pd.DataFrame(index=["Revisadas por analistas (enviado por interfaz)", "Total ventas (debió enviar)", "Avaladas subgerencia médica"], columns=periodos_lista)
+    comparativa_dinero_num = {"enviado": [], "debido": []}
+    comparativa_cantidades_num = {"revisadas": [], "total_ventas": [], "avaladas": []}
+
+    for p in periodos_lista:
+        data_s = consolidados_por_periodo[p]
+        dinero_enviado_p = sum(vals["dinero_interfaz"] for vals in data_s.values())
+        dinero_debido_p = sum(vals["dinero_ventas"] for vals in data_s.values())
+        revisadas_p = sum(vals["revisadas"] for vals in data_s.values())
+        total_ventas_p = sum(vals["total_ventas"] for vals in data_s.values())
+        avaladas_p = sum(vals["avaladas"] for vals in data_s.values())
+
+        tabla_comparativa_dinero.loc["Dinero enviado por interfaz", p] = formatear_numero(dinero_enviado_p, es_dinero=True)
+        tabla_comparativa_dinero.loc["Dinero que se debió enviar", p] = formatear_numero(dinero_debido_p, es_dinero=True)
+        tabla_comparativa_cantidades.loc["Revisadas por analistas (enviado por interfaz)", p] = formatear_numero(revisadas_p)
+        tabla_comparativa_cantidades.loc["Total ventas (debió enviar)", p] = formatear_numero(total_ventas_p)
+        tabla_comparativa_cantidades.loc["Avaladas subgerencia médica", p] = formatear_numero(avaladas_p)
+
+        comparativa_dinero_num["enviado"].append(float(dinero_enviado_p))
+        comparativa_dinero_num["debido"].append(float(dinero_debido_p))
+        comparativa_cantidades_num["revisadas"].append(float(revisadas_p))
+        comparativa_cantidades_num["total_ventas"].append(float(total_ventas_p))
+        comparativa_cantidades_num["avaladas"].append(float(avaladas_p))
 
     return {
         "tablas_por_fase": tablas_por_fase, "tabla_consolidada": tabla_consolidada, "resumen_verifica": resumen_verifica,
@@ -1583,6 +1623,13 @@ def procesar_todo(files_data, periodo_manual=None):
         "df_errores_tarifas": df_errores_tarifas,
         "diagnostico_historicos": pd.DataFrame(diagnostico_historicos),
         "ventas_columnas_alternas": pd.DataFrame(ventas_columnas_alternas),
+        # >>> AJUSTES
+        "tablas_promedio": tablas_promedio,
+        "tabla_comparativa_dinero": tabla_comparativa_dinero,
+        "tabla_comparativa_cantidades": tabla_comparativa_cantidades,
+        "comparativa_dinero_num": comparativa_dinero_num,
+        "comparativa_cantidades_num": comparativa_cantidades_num,
+        "periodos_lista": periodos_lista,
     }
 
 def _firma_consolidados(consolidados_por_periodo):
@@ -1600,9 +1647,8 @@ def _firma_consolidados(consolidados_por_periodo):
     return hashlib.md5(";".join(partes).encode()).hexdigest()
 
 # ============================================================
-# GRÁFICAS — Streamlit
+# GRÁFICAS — Streamlit (existentes)
 # ============================================================
-
 @st.cache_data(show_spinner=False)
 def generar_grafica_dinero(_consolidados_por_periodo, firma):
     datos = []
@@ -1674,7 +1720,6 @@ def generar_grafica_participacion_fase_general(_consolidados_por_periodo, firma)
     if df.empty: return None
 
     df["Periodo"] = pd.Categorical(df["Periodo"], categories=_periodos_ordenados(df["Periodo"]), ordered=True)
-
     cols_fases = ["Fase 1 - Ambulatorio", "Fase 2 - Hospitalario", "Fase 3 - Quirúrgico"]
     df = df.set_index(["Periodo", "Sede"])
     totales = df[cols_fases].sum(axis=1)
@@ -1686,7 +1731,6 @@ def generar_grafica_participacion_fase_general(_consolidados_por_periodo, firma)
     fig, ax = plt.subplots(figsize=(18, max(8, len(df_pct) * 0.32)))
     df_pct.plot(kind="barh", stacked=True, ax=ax,
                 color=["#305496", "#D1615D", "#85C17E"], width=0.8)
-    # En barras horizontales el primer elemento queda abajo: se invierte para leer de arriba (enero) hacia abajo.
     ax.invert_yaxis()
     for container in ax.containers:
         vals = [v.get_width() for v in container]
@@ -1698,7 +1742,6 @@ def generar_grafica_participacion_fase_general(_consolidados_por_periodo, firma)
     ax.legend(title="Fase", bbox_to_anchor=(1.02, 1), loc="upper left", fontsize=9)
     ax.tick_params(axis="y", labelsize=8)
     plt.tight_layout(); plt.subplots_adjust(right=0.85)
-
     buf = io.BytesIO(); fig.savefig(buf, format="png", bbox_inches="tight", dpi=120); plt.close(fig)
     return buf.getvalue()
 
@@ -1739,7 +1782,6 @@ def generar_grafica_participacion_fase_sede_individual(_consolidados_por_periodo
     plt.xticks(rotation=45, ha="right", fontsize=9)
     plt.legend(title="Fase", bbox_to_anchor=(1.02, 1), loc="upper left", fontsize=9)
     plt.tight_layout(); plt.subplots_adjust(right=0.82)
-
     buf = io.BytesIO(); fig.savefig(buf, format="png", bbox_inches="tight", dpi=120); plt.close(fig)
     return buf.getvalue()
 
@@ -1838,12 +1880,12 @@ def generar_grafica_participacion_sede_total(_consolidados_por_periodo, firma):
     df_melt = df.pivot_table(index="Periodo", columns="Sede", values="Porcentaje", fill_value=0, observed=False)
     df_melt = df_melt.reindex(columns=_sedes_ordenadas(df_melt.columns))
     fig, ax = plt.subplots(figsize=(10, 6))
-    df_melt.plot(kind="bar", stacked=True, ax=ax, width=0.6, colormap="tab10") 
+    df_melt.plot(kind="bar", stacked=True, ax=ax, colormap="tab10", width=0.6)
     for container in ax.containers:
         vals = [v.get_height() for v in container]
         labels = [f"{v:.1f}%".replace(".", ",") if v > 3 else "" for v in vals]
-        ax.bar_label(container, labels=labels, label_type="center", fontsize=8, color="white", weight="bold")
-    ax.set_title("Participación de cada sede en el total general por periodo", pad=15)
+        ax.bar_label(container, labels=labels, label_type="center", fontsize=9, color="white", weight="bold")
+    ax.set_title("Participación por sede — Todas las sedes consolidadas", pad=15)
     ax.set_ylabel("Participación (%)"); ax.set_xlabel("Periodo")
     plt.xticks(rotation=45, ha="right", fontsize=9)
     plt.legend(title="Sede", bbox_to_anchor=(1.02, 1), loc="upper left", fontsize=9)
@@ -1853,482 +1895,231 @@ def generar_grafica_participacion_sede_total(_consolidados_por_periodo, firma):
     return buf.getvalue()
 
 # ============================================================
-# EXCEL
+# >>> AJUSTE: GRÁFICA DE LÍNEAS — DINERO ENVIADO vs DEBIDO
 # ============================================================
-@st.cache_data(show_spinner="Generando Excel de resultados...")
-def generar_excel_bytes(resultados, periodo_etiqueta, periodo_inicio, periodo_fin):
-    tablas_por_fase = resultados["tablas_por_fase"]
-    tabla_consolidada = resultados["tabla_consolidada"]
-    resumen_verifica = resultados["resumen_verifica"]
-    totales_sin_match_atenciones_df = resultados["totales_sin_match_atenciones_df"]
-    consolidados_por_periodo = _ordenar_llaves_cronologicamente(resultados["consolidados_por_periodo"])
-    df_errores_tarifas = resultados.get("df_errores_tarifas", pd.DataFrame())
+@st.cache_data(show_spinner=False)
+def generar_grafica_lineas_dinero(periodos_lista, enviado_lista, debido_lista, firma):
+    if not periodos_lista:
+        return None
+    fig, ax = plt.subplots(figsize=(11, 6))
+    x = range(len(periodos_lista))
+    ax.plot(x, enviado_lista, marker="o", linewidth=2, color="#305496", label="Dinero enviado por interfaz")
+    ax.plot(x, debido_lista, marker="s", linewidth=2, color="#D1615D", label="Dinero que se debió enviar (Ventas)")
+    for i, (e, d) in enumerate(zip(enviado_lista, debido_lista)):
+        if e > 0:
+            ax.annotate(f"${e/1_000_000:,.1f}M".replace(".", ","), (i, e), textcoords="offset points", xytext=(0, 8), ha="center", fontsize=8, color="#305496", fontweight="bold")
+        if d > 0:
+            ax.annotate(f"${d/1_000_000:,.1f}M".replace(".", ","), (i, d), textcoords="offset points", xytext=(0, -14), ha="center", fontsize=8, color="#D1615D", fontweight="bold")
+    ax.set_xticks(list(x))
+    ax.set_xticklabels([_etiqueta_periodo_corta(p) for p in periodos_lista], rotation=45, ha="right", fontsize=9)
+    ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"${v/1_000_000:,.0f}M".replace(".", ",")))
+    ax.set_title("Comparativa de dinero: enviado por interfaz vs. debido enviar (por periodo)", pad=15, fontsize=13, fontweight="bold")
+    ax.set_ylabel("Valor (COP)"); ax.set_xlabel("Periodo")
+    ax.grid(axis="y", linestyle="--", alpha=0.4)
+    ax.legend(title="", bbox_to_anchor=(1.02, 1), loc="upper left", fontsize=9)
+    plt.tight_layout(); plt.subplots_adjust(right=0.82)
+    buf = io.BytesIO(); fig.savefig(buf, format="png", bbox_inches="tight", dpi=120); plt.close(fig)
+    return buf.getvalue()
 
-    wb = Workbook()
-    bold_white = Font(bold=True, size=11, color="FFFFFF")
-    header_fill = PatternFill("solid", fgColor="305496")
-    title_fill = PatternFill("solid", fgColor="1F4E78")
-    info_fill = PatternFill("solid", fgColor="D9E1F2")
-
-    def escribir_tabla(ws, tabla_df, titulo, fila_inicio):
-        fila = fila_inicio
-        ws.cell(row=fila, column=1, value=titulo).font = Font(bold=True, size=13, color="FFFFFF")
-        for col_idx in range(1, len(tabla_df.columns) + 2):
-            ws.cell(row=fila, column=col_idx).fill = title_fill
-        ws.merge_cells(start_row=fila, start_column=1, end_row=fila, end_column=len(tabla_df.columns) + 1)
-        fila += 1
-        ws.cell(row=fila, column=1, value="Concepto").font = bold_white
-        ws.cell(row=fila, column=1).fill = header_fill
-        for j, col in enumerate(tabla_df.columns, start=2):
-            c = ws.cell(row=fila, column=j, value=col)
-            c.font = bold_white; c.fill = header_fill
-            c.alignment = Alignment(horizontal="center", wrap_text=True)
-        fila += 1
-        for idx, row in tabla_df.iterrows():
-            ws.cell(row=fila, column=1, value=str(idx)).font = Font(bold=True)
-            for j, col in enumerate(tabla_df.columns, start=2):
-                ws.cell(row=fila, column=j, value=row[col])
-            fila += 1
-        return fila + 2
-
-    ws1 = wb.active
-    ws1.title = "Fases"
-    periodo_info = None
-    if periodo_etiqueta != "—":
-        periodo_info = f"Periodo: {periodo_etiqueta} | Inicio: {periodo_inicio} | Fin: {periodo_fin}"
-    fila = 1
-    if periodo_info:
-        ws1.cell(row=fila, column=1, value=periodo_info).font = Font(bold=True, size=12, color="FFFFFF")
-        for c in range(1, len(COLUMNAS_RESUMEN) + 2):
-            ws1.cell(row=fila, column=c).fill = title_fill
-        ws1.merge_cells(start_row=fila, start_column=1, end_row=fila, end_column=len(COLUMNAS_RESUMEN) + 1)
-        fila += 2
-    for fase in FASES:
-        fila = escribir_tabla(ws1, tablas_por_fase[fase], TITULOS_FASES[fase], fila)
-    fila = escribir_tabla(ws1, tabla_consolidada, "CONSOLIDADO - TODAS LAS FASES", fila)
-    for col_idx in range(1, len(COLUMNAS_RESUMEN) + 2):
-        ws1.column_dimensions[get_column_letter(col_idx)].width = 28 if col_idx == 1 else 22
-
-    ws2 = wb.create_sheet("Totales sin match")
-    if totales_sin_match_atenciones_df is None or totales_sin_match_atenciones_df.empty:
-        ws2.cell(row=1, column=1, value="No hay registros de Totales sin coincidencia en Atenciones.")
-    else:
-        for j, col in enumerate(totales_sin_match_atenciones_df.columns, start=1):
-            c = ws2.cell(row=1, column=j, value=col)
-            c.font = bold_white; c.fill = header_fill
-        for i, (_, row) in enumerate(totales_sin_match_atenciones_df.iterrows(), start=2):
-            for j, col in enumerate(totales_sin_match_atenciones_df.columns, start=1):
-                ws2.cell(row=i, column=j, value=row[col])
-        for j in range(1, len(totales_sin_match_atenciones_df.columns) + 1):
-            ws2.column_dimensions[get_column_letter(j)].width = 30
-
-    ws3 = wb.create_sheet("Novedades")
-    if resumen_verifica is None or resumen_verifica.empty:
-        ws3.cell(row=1, column=1, value="No hay registros en Novedades.")
-    else:
-        for j, col in enumerate(resumen_verifica.columns, start=1):
-            c = ws3.cell(row=1, column=j, value=col)
-            c.font = bold_white; c.fill = header_fill
-        for i, (_, row) in enumerate(resumen_verifica.iterrows(), start=2):
-            for j, col in enumerate(resumen_verifica.columns, start=1):
-                ws3.cell(row=i, column=j, value=row[col])
-        ws3.column_dimensions["A"].width = 40
-        ws3.column_dimensions["B"].width = 15
-        ws3.column_dimensions["C"].width = 30
-
-    ws_err = wb.create_sheet("Errores de tarifas")
-    if df_errores_tarifas is None or df_errores_tarifas.empty:
-        ws_err.cell(row=1, column=1, value="No hay errores de tarifas registrados.")
-    else:
-        for j, col in enumerate(df_errores_tarifas.columns, start=1):
-            c = ws_err.cell(row=1, column=j, value=col)
-            c.font = bold_white; c.fill = header_fill
-        for i, (_, row) in enumerate(df_errores_tarifas.iterrows(), start=2):
-            for j, col in enumerate(df_errores_tarifas.columns, start=1):
-                valor_celda = row[col]
-                if pd.isna(valor_celda):
-                    valor_celda = None
-                ws_err.cell(row=i, column=j, value=valor_celda)
-        for j in range(1, len(df_errores_tarifas.columns) + 1):
-            ws_err.column_dimensions[get_column_letter(j)].width = 25
-
-    ws4 = wb.create_sheet("Reglas")
-    reglas = [
-        ("Carga de archivos", ""), ("", "Se aceptan múltiples Excel (.xlsx, .xls)."),
-        ("", "Cada hoja se clasifica: Ventas, Atenciones del especialista, Totales o Histórico."),
-        ("", "Hojas/archivos duplicados se descartan por hash."),
-        ("", "Ventas acepta un formato alterno: si falta 'Valor facturado' se usa 'Valor Total' (también 'No. de venta', 'Cod Producto venta' y 'Estado de la venta' como respaldo)."),
-        ("", "Separadores numéricos: con un solo separador, si hay 4 o más dígitos a su izquierda es decimal (1234.56 = 1.234,56); si hay 1 a 3 dígitos a la izquierda y exactamente 3 a la derecha es separador de miles (107.500 = 107500); en otro caso es decimal (107.5 = 107,5). Con separadores repetidos o mezclados, el último es el decimal."),
-        ("Periodo", ""), ("", "Se extrae del nombre del archivo (YYYY-MM, MM-YYYY, nombre de mes + año)."),
-        ("Filtros previos", ""), ("", "En Totales: 'Total tarifas y recargos/descuentos' >= 1000."),
-        ("Valores >= $100 millones", ""),
-        ("", "Un registro individual (Atenciones o Totales) con valor >= $100 millones se categoriza como 'valor individual extraordinariamente alto (>= $100 millones)'. Por defecto no se suma y se reporta como error."),
-        ("", "EXCEPCIÓN: si en Ventas el valor de esa misma venta + código de producto es válido (> 1000 y < $100 millones), el registro SÍ se suma en cantidad y valor en las tablas de resumen, usando únicamente el valor de Ventas (una sola vez por venta + código para el dinero)."),
-        ("", "La categorización se conserva en 'Errores de tarifas' y la columna 'Considerado en resumen' indica si se sumó con el valor de Ventas o no."),
-        ("Mapeo de (sede, fase)", ""), ("", "Match flexible contra el mapa Sede + Ubicación → Fase."),
-        ("Cálculos por (sede, fase)", ""),
-        ("1. Revisadas por analistas", "Ubicación mapea + 'Nombre de Usuario que Verifica' NO vacío + 'Valor liquidado' > 1000 (o valor >= $100 millones rescatado con Ventas < $100 millones)."),
-        ("2. Avaladas subgerencia médica", "Revisadas + 'Usuario / Sub Medico' NO vacío + 'Valor liquidado' > 1000 (o rescatado con Ventas)."),
-        ("3. Dinero enviado por interfaz", "Σ 'Valor liquidado' válido (> 1000). Si la tarifa difiere del 'Valor facturado' de Ventas (cruce por No. venta + código de producto), se suma el valor de Ventas UNA sola vez por (venta, código). Los valores >= $100 millones solo suman si Ventas tiene un valor < $100 millones (se suma el de Ventas). Errores reportados aparte."),
-        ("4. Total ventas", "count(Totales ∩ Ventas con 'tarifas' >= 1000, o tarifas >= $100 millones rescatadas con Ventas < $100 millones). Errores reportados aparte."),
-        ("5. Dinero ventas", "Se toma el 'Valor facturado' de Ventas (o 'Valor Total' en el formato alterno), sumado UNA sola vez por (No. venta, primeros 6 dígitos de 'producto' en Totales = 'Código Producto' de Ventas). Si no hay coincidencia en Ventas se usa la 'tarifas (reliquidado)' de Totales. Si el valor de Ventas difiere de Totales se marca 'tarifa diferente'."),
-        ("6. Porcentual faltante (META 30%)", "Por fase: (Total ventas − Avaladas) / Total ventas × 100 (mínimo 0). En el CONSOLIDADO: Σ por fase de max(Total ventas − Avaladas, 0) / Total ventas consolidado × 100; el exceso de avaladas en una fase no compensa el faltante de otra."),
-        ("7. Ventas relacionadas en factura", "count(Ventas con Estado=Facturada, 'Valor facturado' >= 1000 y 'Venta No.' ∈ Totales). Filas duplicadas de Ventas se cuentan una sola vez."),
-        ("8. Dinero ventas (Facturado)", "Σ 'Valor facturado' válido (>= 1000) con Estado=Facturada y 'Venta No.' ∈ Totales, sin duplicados."),
-        ("9. Porcentual impactado (META 0%)", "Por fase: (Total ventas − Ventas relacionadas) / Total ventas × 100 (mínimo 0). En el CONSOLIDADO: Σ por fase de max(Total ventas − Ventas relacionadas, 0) / Total ventas consolidado × 100."),
-        ("Consolidado", "Los conteos y valores son la suma de las 3 fases. Los porcentuales faltante e impactado se consolidan sumando el faltante de cada fase (mínimo 0 por fase) sobre el total de ventas consolidado."),
-        ("Cobertura (gráficas)", "Cobertura = Avaladas cubiertas / Total ventas, donde las avaladas de cada fase se limitan al total de ventas de esa fase. Equivale a 100% − faltante consolidado, por lo que nunca supera 100%."),
-        ("Gráficas / Históricos", "Las gráficas usan los valores de la tabla CONSOLIDADO de cada periodo (en históricos se lee la sección 'CONSOLIDADO - TODAS LAS FASES'); las fases solo se usan para el desglose de participación por fase."),
-        ("Agrupación", "Las gráficas permiten agrupar por Mes, Bimestre, Trimestre, Semestre o Año."),
-        ("Orden de periodos", "Los periodos se muestran en orden cronológico ascendente (enero a diciembre, año por año)."),
-        ("Errores de tarifas", "Base única con todos los registros clasificados como 'tarifa diferente', 'tarifas no aplican' o 'valor individual extraordinariamente alto'."),
-    ]
-    for i, (c1, c2) in enumerate(reglas, start=1):
-        celda1 = ws4.cell(row=i, column=1, value=c1)
-        celda2 = ws4.cell(row=i, column=2, value=c2)
-        if c1 and not c2:
-            celda1.font = Font(bold=True, size=12, color="305496")
-            celda1.fill = info_fill
-        celda2.alignment = Alignment(wrap_text=True, vertical="top")
-    ws4.column_dimensions["A"].width = 40
-    ws4.column_dimensions["B"].width = 100
-
-    ws_analisis = wb.create_sheet("Análisis")
-    ws_analisis.cell(row=1, column=1, value="Análisis histórico comparativo entre periodos (Consolidado por sede)").font = Font(bold=True, size=14, color="305496")
-
-    if len(consolidados_por_periodo) == 0:
-        ws_analisis.cell(row=3, column=1, value="No hay datos suficientes para generar el análisis.")
-    else:
-        sns.set_theme(style="whitegrid")
-        fila_actual = 3
-
-        def insertar_grafico(ws, fig, fila, ancho=900, alto=420, titulo=None):
-            if titulo:
-                ws.cell(row=fila, column=1, value=titulo).font = Font(bold=True, size=12, color="1F4E78")
-                fila += 1
-            img_buffer = io.BytesIO()
-            fig.savefig(img_buffer, format="png", dpi=110, bbox_inches="tight")
-            img_buffer.seek(0)
-            xl_img = XLImage(img_buffer)
-            xl_img.width = ancho; xl_img.height = alto
-            ws.add_image(xl_img, f"A{fila}")
-            return fila + int(alto / 20) + 3
-
-        datos_g1 = []
-        for periodo, data_sedes in consolidados_por_periodo.items():
-            for sede, vals in data_sedes.items():
-                datos_g1.append({"Periodo": periodo, "Sede": sede, "Valor": vals["dinero_interfaz"]})
-        df_g1 = pd.DataFrame(datos_g1)
-
-        if not df_g1.empty and df_g1["Valor"].sum() > 0:
-            fig, ax = plt.subplots(figsize=(12, 7))
-            sns.barplot(data=df_g1, x="Periodo", y="Valor", hue="Sede", ax=ax,
-                        order=_periodos_ordenados(df_g1["Periodo"]),
-                        hue_order=_sedes_ordenadas(df_g1["Sede"]))
-            for container in ax.containers:
-                ax.bar_label(container, labels=[f"${v/1e6:,.1f}M".replace(".", ",") if v > 0 else "" for v in container.datavalues], fontsize=8, rotation=90, padding=3, label_type="edge", fontweight="bold")
-            ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda x, _: f"${x:,.0f}".replace(",", ".")))
-            ax.set_ylim(0, df_g1["Valor"].max() * 1.25)
-            ax.set_title("Dinero enviado por interfaz por periodo y sede (Consolidado)", pad=15)
-            ax.set_ylabel("Valor (COP)"); ax.set_xlabel("Periodo")
-            plt.xticks(rotation=45, ha="right")
-            plt.legend(title="Sede", bbox_to_anchor=(1.02, 1), loc="upper left", fontsize=9)
-            plt.tight_layout(); plt.subplots_adjust(right=0.80)
-            fila_actual = insertar_grafico(ws_analisis, fig, fila_actual, ancho=900, alto=420, titulo="Gráfico 1 — Dinero enviado por interfaz (COP)")
-            plt.close(fig)
-
-        datos_g2 = []
-        for periodo, data_sedes in consolidados_por_periodo.items():
-            for sede, vals in data_sedes.items():
-                total_ventas = vals["total_ventas"]
-                avaladas = vals.get("avaladas_cubiertas", min(vals["avaladas"], total_ventas))
-                cobertura = (avaladas / total_ventas * 100.0) if total_ventas > 0 else 0.0
-                datos_g2.append({"Periodo": periodo, "Sede": sede, "Cobertura": cobertura})
-        df_g2 = pd.DataFrame(datos_g2)
-
-        if not df_g2.empty and df_g2["Cobertura"].sum() > 0:
-            fig, ax = plt.subplots(figsize=(12, 7))
-            sns.barplot(data=df_g2, x="Periodo", y="Cobertura", hue="Sede", ax=ax,
-                        order=_periodos_ordenados(df_g2["Periodo"]),
-                        hue_order=_sedes_ordenadas(df_g2["Sede"]))
-            for container in ax.containers:
-                ax.bar_label(container, labels=[f"{v:.1f}%".replace(".", ",") if v > 0 else "" for v in container.datavalues], fontsize=8, rotation=90, padding=3, label_type="edge", fontweight="bold")
-            ax.axhline(70, color="red", linestyle="--", label="Meta 70%")
-            ax.set_ylim(0, max(df_g2["Cobertura"].max() * 1.25, 120))
-            ax.set_title("Cobertura general de honorarios médicos (Avaladas cubiertas por fase / Total ventas)", pad=15)
-            ax.set_ylabel("Cobertura (%)"); ax.set_xlabel("Periodo")
-            plt.xticks(rotation=45, ha="right")
-            plt.legend(title="", bbox_to_anchor=(1.02, 1), loc="upper left", fontsize=9)
-            plt.tight_layout(); plt.subplots_adjust(right=0.80)
-            fila_actual = insertar_grafico(ws_analisis, fig, fila_actual, ancho=900, alto=420, titulo="Gráfico 2 — Cobertura general de honorarios médicos (meta 70%)")
-            plt.close(fig)
-
-        datos_g3 = []
-        for periodo, data_sedes in consolidados_por_periodo.items():
-            for sede, vals in data_sedes.items():
-                datos_g3.append({
-                    "Periodo": periodo, "Sede": sede,
-                    "Fase 1 - Ambulatorio": vals.get("dinero_interfaz_fase_1", 0),
-                    "Fase 2 - Hospitalario": vals.get("dinero_interfaz_fase_2", 0),
-                    "Fase 3 - Quirúrgico": vals.get("dinero_interfaz_fase_3", 0),
-                })
-        df_g3 = pd.DataFrame(datos_g3)
-        if not df_g3.empty:
-            orden3 = _periodos_ordenados(df_g3["Periodo"])
-            df_g3["Periodo"] = pd.Categorical(df_g3["Periodo"], categories=orden3, ordered=True)
-
-            cols_fases3 = ["Fase 1 - Ambulatorio", "Fase 2 - Hospitalario", "Fase 3 - Quirúrgico"]
-            df_g3 = df_g3.set_index(["Sede", "Periodo"])
-            tot_g3 = df_g3[cols_fases3].sum(axis=1)
-            df_g3_pct = df_g3[cols_fases3].div(tot_g3.replace(0, pd.NA), axis=0).fillna(0) * 100
-
-            sedes3 = _sedes_ordenadas(df_g3_pct.index.get_level_values("Sede").unique())
-            n_sedes3 = len(sedes3)
-            n_cols3 = 3
-            n_filas3 = (n_sedes3 + n_cols3 - 1) // n_cols3
-            fig, axes = plt.subplots(n_filas3, n_cols3, figsize=(16, 4.2 * n_filas3), sharey=True, squeeze=False)
-            colores3 = ["#305496", "#D1615D", "#85C17E"]
-            etiquetas_fase3 = ["Fase 1", "Fase 2", "Fase 3"]
-
-            for i, sede in enumerate(sedes3):
-                ax = axes[i // n_cols3][i % n_cols3]
-                datos_sede = df_g3_pct.loc[sede]
-                datos_sede.index = datos_sede.index.astype(str)
-                datos_sede = datos_sede.reindex(orden3).fillna(0)
-                x = range(len(datos_sede.index))
-                bottom = [0] * len(x)
-                for j, col in enumerate(cols_fases3):
-                    valores = datos_sede[col].values
-                    ax.bar(x, valores, bottom=bottom, color=colores3[j], width=0.75,
-                           label=etiquetas_fase3[j], edgecolor="white", linewidth=0.5)
-                    for xi, v, b in zip(x, valores, bottom):
-                        if v >= 6:
-                            ax.text(xi, b + v / 2, f"{v:.0f}%", ha="center", va="center",
-                                    fontsize=8.5, color="white", fontweight="bold")
-                    bottom = [b + v for b, v in zip(bottom, valores)]
-                ax.set_title(sede, fontsize=11, fontweight="bold")
-                ax.set_ylim(0, 100)
-                ax.set_xticks(list(x))
-                etiquetas_periodo = [_etiqueta_periodo_corta(p) for p in datos_sede.index]
-                ax.set_xticklabels(etiquetas_periodo, rotation=45, ha="right", fontsize=8)
-                ax.grid(axis="y", alpha=0.3, linestyle="--")
-                ax.spines[["top", "right"]].set_visible(False)
-            for k in range(n_sedes3, n_filas3 * n_cols3):
-                axes[k // n_cols3][k % n_cols3].set_visible(False)
-            for i in range(n_filas3):
-                axes[i][0].set_ylabel("Participación (%)", fontsize=9)
-            handles, labels = axes[0][0].get_legend_handles_labels()
-            fig.legend(handles, labels, loc="lower center", ncol=3, title="Fase", fontsize=10, bbox_to_anchor=(0.5, -0.02))
-            fig.suptitle("Participación por fase — comparación entre sedes y periodos", fontsize=13, fontweight="bold", y=1.01)
-            plt.tight_layout(rect=[0, 0.04, 1, 0.98])
-            fila_actual = insertar_grafico(ws_analisis, fig, fila_actual, ancho=950, alto=520, titulo="Gráfico 3 — Participación por fase (por sede)")
-            plt.close(fig)
-
-        datos_g4 = []
-        for periodo, data_sedes in consolidados_por_periodo.items():
-            total_periodo = sum(vals["dinero_interfaz"] for vals in data_sedes.values())
-            datos_g4.append({"Periodo": periodo, "Valor": total_periodo})
-        df_g4 = pd.DataFrame(datos_g4)
-        if not df_g4.empty and df_g4["Valor"].sum() > 0:
-            fig, ax = plt.subplots(figsize=(10, 6))
-            sns.barplot(data=df_g4, x="Periodo", y="Valor", ax=ax, color="#305496",
-                        order=_periodos_ordenados(df_g4["Periodo"]))
-            for container in ax.containers:
-                ax.bar_label(container, labels=[f"${v/1e6:,.1f}M".replace(".", ",") if v > 0 else "" for v in container.datavalues], fontsize=9, rotation=90, padding=3, label_type="edge", fontweight="bold")
-            ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda x, _: f"${x:,.0f}".replace(",", ".")))
-            ax.set_ylim(0, df_g4["Valor"].max() * 1.25)
-            ax.set_title("Dinero enviado por interfaz por periodo (Todas las sedes consolidadas)", pad=15)
-            ax.set_ylabel("Valor (COP)"); ax.set_xlabel("Periodo")
-            plt.xticks(rotation=45, ha="right")
-            plt.tight_layout(); plt.subplots_adjust(right=0.90)
-            fila_actual = insertar_grafico(ws_analisis, fig, fila_actual, ancho=900, alto=420, titulo="Gráfico 4 — Dinero total enviado por periodo")
-            plt.close(fig)
-
-        datos_g5 = []
-        for periodo, data_sedes in consolidados_por_periodo.items():
-            avaladas_total = sum(vals.get("avaladas_cubiertas", min(vals["avaladas"], vals["total_ventas"])) for vals in data_sedes.values())
-            total_ventas_total = sum(vals["total_ventas"] for vals in data_sedes.values())
-            cobertura = (avaladas_total / total_ventas_total * 100.0) if total_ventas_total > 0 else 0.0
-            datos_g5.append({"Periodo": periodo, "Cobertura": cobertura})
-        df_g5 = pd.DataFrame(datos_g5)
-        if not df_g5.empty and df_g5["Cobertura"].sum() > 0:
-            fig, ax = plt.subplots(figsize=(10, 6))
-            sns.barplot(data=df_g5, x="Periodo", y="Cobertura", ax=ax, color="#305496",
-                        order=_periodos_ordenados(df_g5["Periodo"]))
-            for container in ax.containers:
-                ax.bar_label(container, labels=[f"{v:.1f}%".replace(".", ",") if v > 0 else "" for v in container.datavalues], fontsize=9, rotation=90, padding=3, label_type="edge", fontweight="bold")
-            ax.axhline(70, color="red", linestyle="--", label="Meta 70%")
-            ax.set_ylim(0, max(df_g5["Cobertura"].max() * 1.25, 120))
-            ax.set_title("Cobertura general de honorarios médicos por periodo (Todas las sedes consolidadas)", pad=15)
-            ax.set_ylabel("Cobertura (%)"); ax.set_xlabel("Periodo")
-            plt.xticks(rotation=45, ha="right")
-            ax.legend(title="", bbox_to_anchor=(1.02, 1), loc="upper left", fontsize=9)
-            plt.tight_layout(); plt.subplots_adjust(right=0.90)
-            fila_actual = insertar_grafico(ws_analisis, fig, fila_actual, ancho=900, alto=420, titulo="Gráfico 5 — Cobertura total por periodo (meta 70%)")
-            plt.close(fig)
-
-    buf = io.BytesIO()
-    wb.save(buf)
-    buf.seek(0)
+# ============================================================
+# >>> AJUSTE: GRÁFICA DE LÍNEAS — CANTIDADES (enviadas vs debidas)
+# ============================================================
+@st.cache_data(show_spinner=False)
+def generar_grafica_lineas_cantidades(periodos_lista, revisadas_lista, total_ventas_lista, avaladas_lista, firma):
+    if not periodos_lista:
+        return None
+    fig, ax = plt.subplots(figsize=(11, 6))
+    x = range(len(periodos_lista))
+    ax.plot(x, revisadas_lista, marker="o", linewidth=2, color="#305496", label="Revisadas por analistas (enviado)")
+    ax.plot(x, total_ventas_lista, marker="s", linewidth=2, color="#D1615D", label="Total ventas (debido)")
+    ax.plot(x, avaladas_lista, marker="^", linewidth=1.5, linestyle="--", color="#85C17E", label="Avaladas subgerencia médica")
+    for i, (r, t) in enumerate(zip(revisadas_lista, total_ventas_lista)):
+        if r > 0:
+            ax.annotate(f"{r:,.0f}".replace(",", "."), (i, r), textcoords="offset points", xytext=(0, 8), ha="center", fontsize=8, color="#305496", fontweight="bold")
+        if t > 0:
+            ax.annotate(f"{t:,.0f}".replace(",", "."), (i, t), textcoords="offset points", xytext=(0, -14), ha="center", fontsize=8, color="#D1615D", fontweight="bold")
+    ax.set_xticks(list(x))
+    ax.set_xticklabels([_etiqueta_periodo_corta(p) for p in periodos_lista], rotation=45, ha="right", fontsize=9)
+    ax.set_title("Comparativa de cantidades: revisadas vs. total ventas (por periodo)", pad=15, fontsize=13, fontweight="bold")
+    ax.set_ylabel("Cantidad"); ax.set_xlabel("Periodo")
+    ax.grid(axis="y", linestyle="--", alpha=0.4)
+    ax.legend(title="", bbox_to_anchor=(1.02, 1), loc="upper left", fontsize=9)
+    plt.tight_layout(); plt.subplots_adjust(right=0.82)
+    buf = io.BytesIO(); fig.savefig(buf, format="png", bbox_inches="tight", dpi=120); plt.close(fig)
     return buf.getvalue()
 
 # ============================================================
 # INTERFAZ STREAMLIT
 # ============================================================
-uploaded_files = st.file_uploader(
-    "Carga los archivos Excel", type=["xlsx", "xls"], accept_multiple_files=True,
-    help="Selecciona todos los archivos del periodo."
+st.sidebar.header("📂 Carga de archivos")
+archivos = st.sidebar.file_uploader(
+    "Sube uno o varios archivos Excel (.xlsx)",
+    type=["xlsx", "xls"],
+    accept_multiple_files=True,
 )
 
-with st.sidebar:
-    st.header("Periodo")
-    st.caption("Por defecto se detecta del nombre del archivo o, si no está, de la columna 'Periodo' / fechas de venta.")
-    forzar_periodo = st.checkbox("Indicar el periodo manualmente", value=False)
-    periodo_manual = None
-    if forzar_periodo:
-        anio_m = st.number_input("Año", min_value=2000, max_value=2100, value=datetime.now().year, step=1)
-        mes_m = st.selectbox("Mes", options=list(MESES_ES.keys()), format_func=lambda m: MESES_ES[m],
-                             index=max(datetime.now().month - 2, 0))
-        periodo_manual = (int(anio_m), int(mes_m))
+periodo_manual = None
+if archivos:
+    st.sidebar.markdown("---")
+    st.sidebar.markdown("**Periodo manual (opcional)**")
+    usar_manual = st.sidebar.checkbox("Forzar periodo", value=False)
+    if usar_manual:
+        col1, col2 = st.sidebar.columns(2)
+        anio_sel = col1.number_input("Año", min_value=2020, max_value=2035, value=datetime.now().year)
+        mes_sel = col2.selectbox("Mes", options=list(range(1, 13)), format_func=lambda m: MESES_ES[m], index=datetime.now().month - 1)
+        periodo_manual = (int(anio_sel), int(mes_sel))
 
-if uploaded_files:
-    files_data = [(f.name, f.getvalue()) for f in uploaded_files]
-    resultados = procesar_todo(files_data, periodo_manual)
+if archivos:
+    files_data = [(f.name, f.getvalue()) for f in archivos]
+    resultado = procesar_todo(files_data, periodo_manual)
 
-    st.subheader(f"Periodo detectado: {resultados['periodo_etiqueta']}")
-    if resultados['periodo_etiqueta'] != "—":
-        st.caption(f"Inicio: {resultados['periodo_inicio']} | Fin: {resultados['periodo_fin']}")
+    # ---------- Encabezado de periodo ----------
+    st.markdown("---")
+    st.subheader(f"📅 Periodo analizado: {resultado['periodo_etiqueta']}")
+    st.caption(f"Del {resultado['periodo_inicio']} al {resultado['periodo_fin']}")
 
-    tabs = st.tabs(["Fases", "Análisis histórico", "Errores de tarifas", "Novedades", "Diagnóstico"])
+    # ---------- Diagnóstico ----------
+    with st.expander("🔍 Diagnóstico de carga y clasificación", expanded=False):
+        if resultado["errores"]:
+            st.error("Errores al leer archivos:")
+            st.dataframe(pd.DataFrame(resultado["errores"], columns=["Archivo", "Error"]))
+        if resultado["no_clasificados"]:
+            st.warning("Hojas no clasificadas:")
+            st.dataframe(pd.DataFrame(resultado["no_clasificados"]))
+        if resultado["archivos_duplicados"]:
+            st.info("Archivos duplicados (ignorados):")
+            st.dataframe(pd.DataFrame(resultado["archivos_duplicados"]))
+        if resultado["hojas_duplicadas"]:
+            st.info("Hojas duplicadas (ignoradas):")
+            st.dataframe(pd.DataFrame(resultado["hojas_duplicadas"]))
+        if not resultado["ventas_columnas_alternas"].empty:
+            st.info("Columnas alternas usadas en Ventas:")
+            st.dataframe(resultado["ventas_columnas_alternas"])
+        if not resultado["diagnostico_historicos"].empty:
+            st.info("Diagnóstico de hojas históricas:")
+            st.dataframe(resultado["diagnostico_historicos"])
+        if not resultado["ubicaciones_no_mapeadas"].empty:
+            st.warning("Ubicaciones (Atenciones) no mapeadas:")
+            st.dataframe(resultado["ubicaciones_no_mapeadas"])
+        if not resultado["ubicaciones_totales_no_mapeadas"].empty:
+            st.warning("Centros de costo (Totales) no mapeados:")
+            st.dataframe(resultado["ubicaciones_totales_no_mapeadas"])
+        if not resultado["ubicaciones_ventas_no_mapeadas"].empty:
+            st.warning("Centros de costo (Ventas) no mapeados:")
+            st.dataframe(resultado["ubicaciones_ventas_no_mapeadas"])
+        if not resultado["estados_no_incluidos"].empty:
+            st.info("Estados de venta excluidos:")
+            st.dataframe(resultado["estados_no_incluidos"])
+        if not resultado["totales_sin_match_atenciones_df"].empty:
+            st.warning("Ventas de Totales sin coincidencia en Atenciones:")
+            st.dataframe(resultado["totales_sin_match_atenciones_df"])
 
-    with tabs[0]:
-        st.markdown(f"### {TITULOS_FASES['Fase 1']}")
-        st.dataframe(resultados["tablas_por_fase"]["Fase 1"], use_container_width=True)
-        st.markdown(f"### {TITULOS_FASES['Fase 2']}")
-        st.dataframe(resultados["tablas_por_fase"]["Fase 2"], use_container_width=True)
-        st.markdown(f"### {TITULOS_FASES['Fase 3']}")
-        st.dataframe(resultados["tablas_por_fase"]["Fase 3"], use_container_width=True)
-        st.markdown("### CONSOLIDADO - TODAS LAS FASES")
-        st.dataframe(resultados["tabla_consolidada"], use_container_width=True)
+    # ---------- Tablas por fase ----------
+    for fase in FASES:
+        st.markdown(f"---\n### {TITULOS_FASES[fase]}")
+        st.dataframe(resultado["tablas_por_fase"][fase], use_container_width=True)
 
-    with tabs[1]:
-        st.markdown("### Análisis histórico comparativo entre periodos")
-        st.caption("Los gráficos usan los valores de la tabla CONSOLIDADO de cada periodo, en orden cronológico. La cobertura limita las avaladas de cada fase al total de ventas de esa fase (cobertura = 100% − faltante consolidado).")
-        consolidados = _ordenar_llaves_cronologicamente(resultados["consolidados_por_periodo"])
-        if not consolidados:
-            st.info("No hay datos históricos suficientes para generar el análisis.")
-        else:
-            agrupacion = st.radio(
-                "Agrupar por:",
-                ["Mes", "Bimestre", "Trimestre", "Semestre", "Año"],
-                horizontal=True, index=0, key="agrup_global"
-            )
-            consolidados_agrup = agrupar_consolidados(consolidados, agrupacion)
-            firma = _firma_consolidados(consolidados_agrup)
+    st.markdown("---\n### CONSOLIDADO — TODAS LAS FASES")
+    st.dataframe(resultado["tabla_consolidada"], use_container_width=True)
 
-            st.markdown("#### Gráfico 1 — Dinero enviado por interfaz por periodo y sede")
-            img = generar_grafica_dinero(consolidados_agrup, firma)
-            if img: st.image(img, use_column_width=True)
+    # >>> AJUSTE 1: Tablas de promedio
+    if resultado["tablas_promedio"]:
+        st.markdown("---\n### 📊 PROMEDIO DE TABLAS (TODOS LOS PERIODOS CARGADOS)")
+        st.caption("Promedio aritmético por concepto y sede sobre todos los periodos detectados en los archivos cargados.")
+        for fase in FASES:
+            if fase in resultado["tablas_promedio"]:
+                st.markdown(f"#### {TITULOS_FASES[fase]} — Promedio")
+                st.dataframe(resultado["tablas_promedio"][fase], use_container_width=True)
+        if "Consolidado" in resultado["tablas_promedio"]:
+            st.markdown("#### CONSOLIDADO — Promedio")
+            st.dataframe(resultado["tablas_promedio"]["Consolidado"], use_container_width=True)
 
-            st.markdown("#### Gráfico 2 — Cobertura general de honorarios médicos")
-            img = generar_grafica_cobertura(consolidados_agrup, firma)
-            if img: st.image(img, use_column_width=True)
+    # >>> AJUSTE 2: Tabla comparativa de dinero
+    st.markdown("---\n### 💰 COMPARATIVA DE DINERO POR PERIODO (TODAS LAS SEDES)")
+    if resultado["periodos_lista"]:
+        st.dataframe(resultado["tabla_comparativa_dinero"], use_container_width=True)
+        st.caption("Fila 1: suma de 'Dinero enviado por interfaz' del consolidado de todas las sedes. Fila 2: suma de 'Dinero ventas' del consolidado de todas las sedes (dinero que se debió enviar).")
+        firma = _firma_consolidados(resultado["consolidados_por_periodo"])
+        img = generar_grafica_lineas_dinero(
+            resultado["periodos_lista"],
+            resultado["comparativa_dinero_num"]["enviado"],
+            resultado["comparativa_dinero_num"]["debido"],
+            firma,
+        )
+        if img:
+            st.image(img, caption="Gráfica de líneas: Dinero enviado por interfaz vs. Dinero que se debió enviar", use_container_width=True)
 
-            st.markdown("#### Gráfico 3 — Participación por fase (por sede y periodo)")
-            opciones_sede = ["General"] + COLUMNAS_RESUMEN
-            sede_sel = st.radio(
-                "Ver:",
-                opciones_sede,
-                horizontal=True, index=0, key="sel_sede_grafico3",
-            )
-            if sede_sel == "General":
-                firma_fase = "general_" + _firma_consolidados(consolidados)
-                img = generar_grafica_participacion_fase_general(consolidados, firma_fase)
-            else:
-                firma_fase = f"sede_{sede_sel}_" + _firma_consolidados(consolidados)
-                img = generar_grafica_participacion_fase_sede_individual(consolidados, sede_sel, firma_fase)
-            if img:
-                st.image(img, use_column_width=True)
-            else:
-                st.info("Sin datos suficientes para este gráfico.")
+    # >>> AJUSTE 3: Tabla comparativa de cantidades
+    st.markdown("---\n### 🔢 COMPARATIVA DE CANTIDADES POR PERIODO (TODAS LAS SEDES)")
+    if resultado["periodos_lista"]:
+        st.dataframe(resultado["tabla_comparativa_cantidades"], use_container_width=True)
+        st.caption("Filas: 'Revisadas por analistas' (cantidad enviada por interfaz), 'Total ventas' (cantidad que se debió enviar) y 'Avaladas subgerencia médica'.")
+        firma = _firma_consolidados(resultado["consolidados_por_periodo"])
+        img2 = generar_grafica_lineas_cantidades(
+            resultado["periodos_lista"],
+            resultado["comparativa_cantidades_num"]["revisadas"],
+            resultado["comparativa_cantidades_num"]["total_ventas"],
+            resultado["comparativa_cantidades_num"]["avaladas"],
+            firma,
+        )
+        if img2:
+            st.image(img2, caption="Gráfica de líneas: Revisadas vs. Total ventas (y Avaladas)", use_container_width=True)
 
+    # ---------- Gráficas existentes ----------
+    st.markdown("---\n### 📈 GRÁFICAS")
+    if resultado["consolidados_por_periodo"]:
+        firma = _firma_consolidados(resultado["consolidados_por_periodo"])
+
+        img_g1 = generar_grafica_dinero_total(resultado["consolidados_por_periodo"], firma)
+        if img_g1:
             st.markdown("#### Gráfico 4 — Dinero total enviado por periodo (todas las sedes)")
-            img = generar_grafica_dinero_total(consolidados_agrup, firma)
-            if img: st.image(img, use_column_width=True)
+            st.image(img_g1, use_container_width=True)
 
-            st.markdown("#### Gráfico 5 — Cobertura total por periodo (todas las sedes)")
-            img = generar_grafica_cobertura_total(consolidados_agrup, firma)
-            if img: st.image(img, use_column_width=True)
+        img_g2 = generar_grafica_cobertura_total(resultado["consolidados_por_periodo"], firma)
+        if img_g2:
+            st.markdown("#### Cobertura general por periodo (todas las sedes)")
+            st.image(img_g2, use_container_width=True)
 
-            st.markdown("#### Gráfico 6 — Participación por fase — Todas las sedes consolidadas")
-            img = generar_grafica_participacion_fase_total(consolidados_agrup, firma)
-            if img: st.image(img, use_column_width=True)
+        img_g3 = generar_grafica_dinero(resultado["consolidados_por_periodo"], firma)
+        if img_g3:
+            st.markdown("#### Dinero enviado por interfaz por periodo y sede")
+            st.image(img_g3, use_container_width=True)
 
-            st.markdown("#### Gráfico 7 — Participación de cada sede en el total general por periodo")
-            img = generar_grafica_participacion_sede_total(consolidados_agrup, firma)
-            if img: st.image(img, use_column_width=True)
+        img_g4 = generar_grafica_cobertura(resultado["consolidados_por_periodo"], firma)
+        if img_g4:
+            st.markdown("#### Cobertura general por periodo y sede")
+            st.image(img_g4, use_container_width=True)
 
-    with tabs[2]:
-        st.markdown("### Base única de errores de tarifas")
-        df_err = resultados.get("df_errores_tarifas", pd.DataFrame())
-        if df_err.empty:
-            st.info("No se detectaron errores de tarifas.")
-        else:
-            cat_sel = st.multiselect(
-                "Filtrar por categoría de error:",
-                options=sorted(df_err["Categoría de error"].dropna().unique().tolist()),
-                default=sorted(df_err["Categoría de error"].dropna().unique().tolist()),
-            )
-            df_err_f = df_err[df_err["Categoría de error"].isin(cat_sel)] if cat_sel else df_err
-            st.caption(f"Registros: {len(df_err_f)}")
-            if "Considerado en resumen" in df_err_f.columns:
-                n_resc = int((df_err_f["Considerado en resumen"] == TXT_SUMADO_CON_VENTAS).sum())
-                if n_resc > 0:
-                    st.caption(
-                        f"{n_resc} registro(s) con valor >= $100 millones en Atenciones/Totales se sumaron en las tablas "
-                        f"usando el valor de Ventas (< $100 millones). Ver columna 'Considerado en resumen'."
-                    )
-            st.dataframe(df_err_f, use_container_width=True)
-            csv = df_err_f.to_csv(index=False).encode("utf-8")
-            st.download_button("⬇️ Descargar errores de tarifas (CSV)", csv, "errores_tarifas.csv", "text/csv")
+        img_g5 = generar_grafica_participacion_fase_general(resultado["consolidados_por_periodo"], firma)
+        if img_g5:
+            st.markdown("#### Participación por fase — Vista general (todas las sedes)")
+            st.image(img_g5, use_container_width=True)
 
-    with tabs[3]:
-        st.dataframe(resultados["resumen_verifica"], use_container_width=True)
+        sede_sel = st.selectbox("Selecciona una sede para ver participación por fase:", options=COLUMNAS_RESUMEN)
+        img_g6 = generar_grafica_participacion_fase_sede_individual(resultado["consolidados_por_periodo"], sede_sel, firma)
+        if img_g6:
+            st.markdown(f"#### Participación por fase — {sede_sel}")
+            st.image(img_g6, use_container_width=True)
 
-    with tabs[4]:
-        st.markdown("### Campos alternos usados en Ventas")
-        alt_df = resultados.get("ventas_columnas_alternas", pd.DataFrame())
-        if alt_df is None or alt_df.empty:
-            st.info("Todos los archivos de Ventas trajeron los campos esperados (no se usaron alias).")
-        else:
-            st.caption("En estos archivos faltaba el campo esperado y se usó el campo indicado para los cálculos.")
-            st.dataframe(alt_df, use_container_width=True)
-        st.markdown("---")
-        st.markdown("### Diagnóstico de históricos detectados")
-        diag_df = resultados.get("diagnostico_historicos", pd.DataFrame())
-        if diag_df is None or diag_df.empty:
-            st.info("No se detectaron hojas de resultados en los archivos cargados.")
-        else:
-            st.dataframe(diag_df, use_container_width=True)
-        st.markdown("---")
-        st.markdown("**Hojas no clasificadas**")
-        st.dataframe(pd.DataFrame(resultados["no_clasificados"]), use_container_width=True)
-        st.markdown("**Ubicaciones no mapeadas (Atenciones)**")
-        st.dataframe(resultados["ubicaciones_no_mapeadas"], use_container_width=True)
-        st.markdown("**Totales sin match en Atenciones**")
-        st.dataframe(resultados["totales_sin_match_atenciones_df"], use_container_width=True)
+        img_g7 = generar_grafica_participacion_fase_total(resultado["consolidados_por_periodo"], firma)
+        if img_g7:
+            st.markdown("#### Participación por fase — Todas las sedes consolidadas")
+            st.image(img_g7, use_container_width=True)
 
-    excel_bytes = generar_excel_bytes(
-        resultados,
-        resultados["periodo_etiqueta"],
-        resultados["periodo_inicio"],
-        resultados["periodo_fin"],
-    )
-    st.download_button(
-        "⬇️ Descargar Excel completo",
-        data=excel_bytes,
-        file_name=f"Analisis_honorarios_{resultados['periodo_etiqueta'].replace(' ', '_')}.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    )
+        img_g8 = generar_grafica_participacion_sede_total(resultado["consolidados_por_periodo"], firma)
+        if img_g8:
+            st.markdown("#### Participación por sede — Todas las sedes consolidadas")
+            st.image(img_g8, use_container_width=True)
+
+    # ---------- Errores tarifas ----------
+    if not resultado["df_errores_tarifas"].empty:
+        st.markdown("---\n### ⚠️ REGISTROS CON ERRORES DE TARIFA")
+        st.dataframe(resultado["df_errores_tarifas"], use_container_width=True)
+
+    # ---------- Resumen verifica ----------
+    if not resultado["resumen_verifica"].empty:
+        st.markdown("---\n### 👥 RESUMEN DE VERIFICADORES")
+        st.dataframe(resultado["resumen_verifica"], use_container_width=True)
+
 else:
-    st.info("Carga archivos para comenzar el análisis.")
+    st.info("👈 Sube archivos Excel en la barra lateral para comenzar el análisis.")
