@@ -1949,7 +1949,7 @@ def generar_grafica_lineas_cantidades(periodos_lista, revisadas_lista, total_ven
     return buf.getvalue()
 
 # ============================================================
-# INTERFAZ STREAMLIT
+# INTERFAZ STREAMLIT — DISTRIBUCIÓN POR PESTAÑAS
 # ============================================================
 st.sidebar.header("📂 Carga de archivos")
 archivos = st.sidebar.file_uploader(
@@ -1978,8 +1978,146 @@ if archivos:
     st.subheader(f"📅 Periodo analizado: {resultado['periodo_etiqueta']}")
     st.caption(f"Del {resultado['periodo_inicio']} al {resultado['periodo_fin']}")
 
-    # ---------- Diagnóstico ----------
-    with st.expander("🔍 Diagnóstico de carga y clasificación", expanded=False):
+    # ========================================================
+    # PESTAÑAS
+    # ========================================================
+    tab_resumen, tab_promedio, tab_comparativas, tab_graficas, tab_diagnostico = st.tabs([
+        "📋 Resumen por fase",
+        "📊 Promedio de tablas",
+        "💰🔢 Comparativas",
+        "📈 Gráficas",
+        "🔍 Diagnóstico",
+    ])
+
+    # --------------------------------------------------------
+    # TAB 1: RESUMEN POR FASE + CONSOLIDADO
+    # --------------------------------------------------------
+    with tab_resumen:
+        for fase in FASES:
+            st.markdown(f"### {TITULOS_FASES[fase]}")
+            st.dataframe(resultado["tablas_por_fase"][fase], use_container_width=True)
+            st.markdown("---")
+
+        st.markdown("### CONSOLIDADO — TODAS LAS FASES")
+        st.dataframe(resultado["tabla_consolidada"], use_container_width=True)
+
+        if not resultado["resumen_verifica"].empty:
+            st.markdown("---\n### 👥 RESUMEN DE VERIFICADORES")
+            st.dataframe(resultado["resumen_verifica"], use_container_width=True)
+
+    # --------------------------------------------------------
+    # TAB 2: PROMEDIO DE TABLAS (AJUSTE 1)
+    # --------------------------------------------------------
+    with tab_promedio:
+        if resultado["tablas_promedio"]:
+            st.markdown("### 📊 PROMEDIO DE TABLAS (TODOS LOS PERIODOS CARGADOS)")
+            st.caption("Promedio aritmético por concepto y sede sobre todos los periodos detectados en los archivos cargados.")
+            for fase in FASES:
+                if fase in resultado["tablas_promedio"]:
+                    st.markdown(f"#### {TITULOS_FASES[fase]} — Promedio")
+                    st.dataframe(resultado["tablas_promedio"][fase], use_container_width=True)
+                    st.markdown("---")
+            if "Consolidado" in resultado["tablas_promedio"]:
+                st.markdown("#### CONSOLIDADO — Promedio")
+                st.dataframe(resultado["tablas_promedio"]["Consolidado"], use_container_width=True)
+        else:
+            st.info("No hay datos suficientes para calcular promedios.")
+
+    # --------------------------------------------------------
+    # TAB 3: COMPARATIVAS (AJUSTES 2 y 3)
+    # --------------------------------------------------------
+    with tab_comparativas:
+        if resultado["periodos_lista"]:
+            firma = _firma_consolidados(resultado["consolidados_por_periodo"])
+
+            st.markdown("### 💰 COMPARATIVA DE DINERO POR PERIODO (TODAS LAS SEDES)")
+            st.dataframe(resultado["tabla_comparativa_dinero"], use_container_width=True)
+            st.caption(
+                "Fila 1: suma de 'Dinero enviado por interfaz' del consolidado de todas las sedes. "
+                "Fila 2: suma de 'Dinero ventas' del consolidado de todas las sedes (dinero que se debió enviar)."
+            )
+            img_dinero = generar_grafica_lineas_dinero(
+                resultado["periodos_lista"],
+                resultado["comparativa_dinero_num"]["enviado"],
+                resultado["comparativa_dinero_num"]["debido"],
+                firma,
+            )
+            if img_dinero:
+                st.image(img_dinero, caption="Gráfica de líneas: Dinero enviado por interfaz vs. Dinero que se debió enviar", use_container_width=True)
+
+            st.markdown("---")
+            st.markdown("### 🔢 COMPARATIVA DE CANTIDADES POR PERIODO (TODAS LAS SEDES)")
+            st.dataframe(resultado["tabla_comparativa_cantidades"], use_container_width=True)
+            st.caption(
+                "Filas: 'Revisadas por analistas' (cantidad enviada por interfaz), "
+                "'Total ventas' (cantidad que se debió enviar) y 'Avaladas subgerencia médica'."
+            )
+            img_cant = generar_grafica_lineas_cantidades(
+                resultado["periodos_lista"],
+                resultado["comparativa_cantidades_num"]["revisadas"],
+                resultado["comparativa_cantidades_num"]["total_ventas"],
+                resultado["comparativa_cantidades_num"]["avaladas"],
+                firma,
+            )
+            if img_cant:
+                st.image(img_cant, caption="Gráfica de líneas: Revisadas vs. Total ventas (y Avaladas)", use_container_width=True)
+        else:
+            st.info("No hay periodos detectados para comparar.")
+
+    # --------------------------------------------------------
+    # TAB 4: GRÁFICAS EXISTENTES
+    # --------------------------------------------------------
+    with tab_graficas:
+        if resultado["consolidados_por_periodo"]:
+            firma = _firma_consolidados(resultado["consolidados_por_periodo"])
+
+            img_g1 = generar_grafica_dinero_total(resultado["consolidados_por_periodo"], firma)
+            if img_g1:
+                st.markdown("#### Gráfico 4 — Dinero total enviado por periodo (todas las sedes)")
+                st.image(img_g1, use_container_width=True)
+
+            img_g2 = generar_grafica_cobertura_total(resultado["consolidados_por_periodo"], firma)
+            if img_g2:
+                st.markdown("#### Cobertura general por periodo (todas las sedes)")
+                st.image(img_g2, use_container_width=True)
+
+            img_g3 = generar_grafica_dinero(resultado["consolidados_por_periodo"], firma)
+            if img_g3:
+                st.markdown("#### Dinero enviado por interfaz por periodo y sede")
+                st.image(img_g3, use_container_width=True)
+
+            img_g4 = generar_grafica_cobertura(resultado["consolidados_por_periodo"], firma)
+            if img_g4:
+                st.markdown("#### Cobertura general por periodo y sede")
+                st.image(img_g4, use_container_width=True)
+
+            img_g5 = generar_grafica_participacion_fase_general(resultado["consolidados_por_periodo"], firma)
+            if img_g5:
+                st.markdown("#### Participación por fase — Vista general (todas las sedes)")
+                st.image(img_g5, use_container_width=True)
+
+            sede_sel = st.selectbox("Selecciona una sede para ver participación por fase:", options=COLUMNAS_RESUMEN)
+            img_g6 = generar_grafica_participacion_fase_sede_individual(resultado["consolidados_por_periodo"], sede_sel, firma)
+            if img_g6:
+                st.markdown(f"#### Participación por fase — {sede_sel}")
+                st.image(img_g6, use_container_width=True)
+
+            img_g7 = generar_grafica_participacion_fase_total(resultado["consolidados_por_periodo"], firma)
+            if img_g7:
+                st.markdown("#### Participación por fase — Todas las sedes consolidadas")
+                st.image(img_g7, use_container_width=True)
+
+            img_g8 = generar_grafica_participacion_sede_total(resultado["consolidados_por_periodo"], firma)
+            if img_g8:
+                st.markdown("#### Participación por sede — Todas las sedes consolidadas")
+                st.image(img_g8, use_container_width=True)
+        else:
+            st.info("No hay datos consolidados para graficar.")
+
+    # --------------------------------------------------------
+    # TAB 5: DIAGNÓSTICO Y ERRORES
+    # --------------------------------------------------------
+    with tab_diagnostico:
         if resultado["errores"]:
             st.error("Errores al leer archivos:")
             st.dataframe(pd.DataFrame(resultado["errores"], columns=["Archivo", "Error"]))
@@ -2014,112 +2152,9 @@ if archivos:
             st.warning("Ventas de Totales sin coincidencia en Atenciones:")
             st.dataframe(resultado["totales_sin_match_atenciones_df"])
 
-    # ---------- Tablas por fase ----------
-    for fase in FASES:
-        st.markdown(f"---\n### {TITULOS_FASES[fase]}")
-        st.dataframe(resultado["tablas_por_fase"][fase], use_container_width=True)
-
-    st.markdown("---\n### CONSOLIDADO — TODAS LAS FASES")
-    st.dataframe(resultado["tabla_consolidada"], use_container_width=True)
-
-    # >>> AJUSTE 1: Tablas de promedio
-    if resultado["tablas_promedio"]:
-        st.markdown("---\n### 📊 PROMEDIO DE TABLAS (TODOS LOS PERIODOS CARGADOS)")
-        st.caption("Promedio aritmético por concepto y sede sobre todos los periodos detectados en los archivos cargados.")
-        for fase in FASES:
-            if fase in resultado["tablas_promedio"]:
-                st.markdown(f"#### {TITULOS_FASES[fase]} — Promedio")
-                st.dataframe(resultado["tablas_promedio"][fase], use_container_width=True)
-        if "Consolidado" in resultado["tablas_promedio"]:
-            st.markdown("#### CONSOLIDADO — Promedio")
-            st.dataframe(resultado["tablas_promedio"]["Consolidado"], use_container_width=True)
-
-    # >>> AJUSTE 2: Tabla comparativa de dinero
-    st.markdown("---\n### 💰 COMPARATIVA DE DINERO POR PERIODO (TODAS LAS SEDES)")
-    if resultado["periodos_lista"]:
-        st.dataframe(resultado["tabla_comparativa_dinero"], use_container_width=True)
-        st.caption("Fila 1: suma de 'Dinero enviado por interfaz' del consolidado de todas las sedes. Fila 2: suma de 'Dinero ventas' del consolidado de todas las sedes (dinero que se debió enviar).")
-        firma = _firma_consolidados(resultado["consolidados_por_periodo"])
-        img = generar_grafica_lineas_dinero(
-            resultado["periodos_lista"],
-            resultado["comparativa_dinero_num"]["enviado"],
-            resultado["comparativa_dinero_num"]["debido"],
-            firma,
-        )
-        if img:
-            st.image(img, caption="Gráfica de líneas: Dinero enviado por interfaz vs. Dinero que se debió enviar", use_container_width=True)
-
-    # >>> AJUSTE 3: Tabla comparativa de cantidades
-    st.markdown("---\n### 🔢 COMPARATIVA DE CANTIDADES POR PERIODO (TODAS LAS SEDES)")
-    if resultado["periodos_lista"]:
-        st.dataframe(resultado["tabla_comparativa_cantidades"], use_container_width=True)
-        st.caption("Filas: 'Revisadas por analistas' (cantidad enviada por interfaz), 'Total ventas' (cantidad que se debió enviar) y 'Avaladas subgerencia médica'.")
-        firma = _firma_consolidados(resultado["consolidados_por_periodo"])
-        img2 = generar_grafica_lineas_cantidades(
-            resultado["periodos_lista"],
-            resultado["comparativa_cantidades_num"]["revisadas"],
-            resultado["comparativa_cantidades_num"]["total_ventas"],
-            resultado["comparativa_cantidades_num"]["avaladas"],
-            firma,
-        )
-        if img2:
-            st.image(img2, caption="Gráfica de líneas: Revisadas vs. Total ventas (y Avaladas)", use_container_width=True)
-
-    # ---------- Gráficas existentes ----------
-    st.markdown("---\n### 📈 GRÁFICAS")
-    if resultado["consolidados_por_periodo"]:
-        firma = _firma_consolidados(resultado["consolidados_por_periodo"])
-
-        img_g1 = generar_grafica_dinero_total(resultado["consolidados_por_periodo"], firma)
-        if img_g1:
-            st.markdown("#### Gráfico 4 — Dinero total enviado por periodo (todas las sedes)")
-            st.image(img_g1, use_container_width=True)
-
-        img_g2 = generar_grafica_cobertura_total(resultado["consolidados_por_periodo"], firma)
-        if img_g2:
-            st.markdown("#### Cobertura general por periodo (todas las sedes)")
-            st.image(img_g2, use_container_width=True)
-
-        img_g3 = generar_grafica_dinero(resultado["consolidados_por_periodo"], firma)
-        if img_g3:
-            st.markdown("#### Dinero enviado por interfaz por periodo y sede")
-            st.image(img_g3, use_container_width=True)
-
-        img_g4 = generar_grafica_cobertura(resultado["consolidados_por_periodo"], firma)
-        if img_g4:
-            st.markdown("#### Cobertura general por periodo y sede")
-            st.image(img_g4, use_container_width=True)
-
-        img_g5 = generar_grafica_participacion_fase_general(resultado["consolidados_por_periodo"], firma)
-        if img_g5:
-            st.markdown("#### Participación por fase — Vista general (todas las sedes)")
-            st.image(img_g5, use_container_width=True)
-
-        sede_sel = st.selectbox("Selecciona una sede para ver participación por fase:", options=COLUMNAS_RESUMEN)
-        img_g6 = generar_grafica_participacion_fase_sede_individual(resultado["consolidados_por_periodo"], sede_sel, firma)
-        if img_g6:
-            st.markdown(f"#### Participación por fase — {sede_sel}")
-            st.image(img_g6, use_container_width=True)
-
-        img_g7 = generar_grafica_participacion_fase_total(resultado["consolidados_por_periodo"], firma)
-        if img_g7:
-            st.markdown("#### Participación por fase — Todas las sedes consolidadas")
-            st.image(img_g7, use_container_width=True)
-
-        img_g8 = generar_grafica_participacion_sede_total(resultado["consolidados_por_periodo"], firma)
-        if img_g8:
-            st.markdown("#### Participación por sede — Todas las sedes consolidadas")
-            st.image(img_g8, use_container_width=True)
-
-    # ---------- Errores tarifas ----------
-    if not resultado["df_errores_tarifas"].empty:
-        st.markdown("---\n### ⚠️ REGISTROS CON ERRORES DE TARIFA")
-        st.dataframe(resultado["df_errores_tarifas"], use_container_width=True)
-
-    # ---------- Resumen verifica ----------
-    if not resultado["resumen_verifica"].empty:
-        st.markdown("---\n### 👥 RESUMEN DE VERIFICADORES")
-        st.dataframe(resultado["resumen_verifica"], use_container_width=True)
+        if not resultado["df_errores_tarifas"].empty:
+            st.markdown("---\n### ⚠️ REGISTROS CON ERRORES DE TARIFA")
+            st.dataframe(resultado["df_errores_tarifas"], use_container_width=True)
 
 else:
     st.info("👈 Sube archivos Excel en la barra lateral para comenzar el análisis.")
